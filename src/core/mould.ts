@@ -29,6 +29,7 @@ export interface MouldParams {
   ventDiameter: number;
   /** Ignore air pockets shallower than this (mm). */
   ventMinPocket: number;
+  /** Plate thickness below the slot (mm). */
   baseThickness: number;
   /** How far the base plate sticks out beyond the bottom lip (mm). */
   baseMargin: number;
