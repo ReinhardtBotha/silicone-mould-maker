@@ -10,7 +10,7 @@ type NumKey = { [K in keyof MouldParams]: MouldParams[K] extends number ? K : ne
 type BoolKey = { [K in keyof MouldParams]: MouldParams[K] extends boolean ? K : never }[keyof MouldParams];
 interface NumDef { key: NumKey; label: string; min: number; max: number; step: number; unit?: string; tip: string }
 interface BoolDef { key: BoolKey; label: string; tip: string }
-interface SelectDef { key: 'joints'; label: string; tip: string; options: [string, string][]; select: true }
+interface SelectDef { key: 'joints' | 'seam'; label: string; tip: string; options: [string, string][]; select: true }
 type Def = NumDef | BoolDef | SelectDef | 'split';
 
 const basic: Def[] = [
@@ -39,13 +39,23 @@ const advanced: Def[] = [
   { key: 'vents', label: 'Auto vents', tip: 'Drill vent holes above every pocket where air would be trapped.' },
   { key: 'ventDiameter', label: 'Vent Ø', min: 1, max: 6, step: 0.1, unit: 'mm', tip: 'Diameter of the air vents.' },
   { key: 'ventMinPocket', label: 'Min air pocket', min: 0.3, max: 10, step: 0.1, unit: 'mm', tip: 'Ignore air pockets shallower than this.' },
-  { key: 'seamGasket', label: 'Seam gasket channel', tip: 'Cuts a channel into both split faces, just outside the shell wall, for a gasket (printed TPU strip, silicone O-ring cord or a bead of hot glue). Stops silicone escaping along the side seams.' },
-  { key: 'gasketWidth', label: 'Gasket channel width', min: 1, max: 5, step: 0.1, unit: 'mm', tip: 'Width of the channel. 2.2 mm suits 2 mm O-ring cord.' },
-  { key: 'gasketDepth', label: 'Channel depth / half', min: 0.4, max: 2, step: 0.1, unit: 'mm', tip: 'Depth of the channel in each half. The printed gasket is 2 × depth + 0.4 mm thick so it gets squeezed when clamped.' },
-  { key: 'baseSlotDepth', label: 'Base slot depth', min: 0, max: 15, step: 0.5, unit: 'mm', tip: 'The shell walls and flanges extend this far down into a matching slot in the base plate, which seals the bottom. 0 = shell sits flat on the plate.' },
-  { key: 'slotClearance', label: 'Slot clearance', min: 0, max: 1, step: 0.05, unit: 'mm', tip: 'Gap on each side of the walls inside the slot. Smaller = tighter fit; fill the slot with clay or hot glue for a perfect seal.' },
-  { key: 'baseThickness', label: 'Base thickness', min: 1.5, max: 10, step: 0.5, unit: 'mm', tip: 'Base plate thickness under the slot.' },
-  { key: 'baseMargin', label: 'Base margin', min: 1, max: 20, step: 0.5, unit: 'mm', tip: 'How far the base plate extends beyond the flange.' },
+  {
+    key: 'seam', label: 'Side seam seal', select: true,
+    tip: 'Tongue & groove: a rib on half A fits a groove in half B (no extra parts; halves print standing on their lip). Gasket: channel in both faces + separate TPU strip or O-ring cord. Flat: plain faces.',
+    options: [['tongue', 'Tongue & groove'], ['gasket', 'Gasket channel'], ['flat', 'Flat (no seal)']],
+  },
+  { key: 'sealWidth', label: 'Tongue / gasket width', min: 0.8, max: 5, step: 0.1, unit: 'mm', tip: 'Width of the tongue (or of the gasket strip).' },
+  { key: 'sealDepth', label: 'Tongue height', min: 0.6, max: 4, step: 0.1, unit: 'mm', tip: 'How far the tongue sticks out (gasket: total channel depth; the gasket is 0.4 mm thicker so it gets squeezed).' },
+  { key: 'sealClearance', label: 'Groove clearance', min: 0, max: 0.6, step: 0.05, unit: 'mm', tip: 'Extra room per side in the groove. Raise it if the tongue is too tight on your printer.' },
+  { key: 'lipWidth', label: 'Bottom lip width', min: 0, max: 30, step: 0.5, unit: 'mm', tip: 'Outward lip at the bottom of each half. It sits on the base plate and is where you clamp the halves to the base. 0 = no lip.' },
+  { key: 'lipThickness', label: 'Bottom lip thickness', min: 1, max: 8, step: 0.5, unit: 'mm', tip: 'Thickness of the bottom lip.' },
+  { key: 'basePegs', label: 'Base pegs', tip: 'Pegs on the base plate that drop into holes in the bottom lip to line the shell up with the base.' },
+  { key: 'pegDiameter', label: 'Peg Ø', min: 2, max: 8, step: 0.1, unit: 'mm', tip: 'Diameter of the base pegs (holes in the lip are 0.4 mm bigger).' },
+  { key: 'baseBossHeight', label: 'Base platform height', min: 0, max: 10, step: 0.5, unit: 'mm', tip: 'Raised platform the master sits on. The shell walls wrap around it, which seals the bottom of the mould.' },
+  { key: 'bossClearance', label: 'Platform clearance', min: 0, max: 0.8, step: 0.05, unit: 'mm', tip: 'Gap between the platform and the shell wall. Smaller = tighter seal.' },
+  { key: 'baseThickness', label: 'Base thickness', min: 1.5, max: 10, step: 0.5, unit: 'mm', tip: 'Thickness of the base plate under the lip.' },
+  { key: 'baseMargin', label: 'Base margin', min: 0, max: 20, step: 0.5, unit: 'mm', tip: 'How far the base plate extends beyond the bottom lip.' },
+  { key: 'printUpright', label: 'Print halves upright', tip: 'Export halves standing on their bottom lip (needs supports under the top of the shell). Off = lying on the split face (no supports, not possible for the tongue half).' },
 ];
 
 const params: MouldParams = { ...defaultParams };
@@ -54,6 +64,7 @@ try {
 } catch { /* ignore */ }
 for (const k of Object.keys(params)) if (!(k in defaultParams)) delete (params as unknown as Record<string, unknown>)[k];
 if (!['pins', 'bolts', 'none'].includes(params.joints)) params.joints = defaultParams.joints;
+if (!['tongue', 'gasket', 'flat'].includes(params.seam)) params.seam = defaultParams.seam;
 const saveParams = () => { try { localStorage.setItem('mould-params', JSON.stringify(params)); } catch { /* ignore */ } };
 
 function renderParams(host: HTMLElement, defs: Def[]) {
@@ -92,7 +103,9 @@ function updateJointRows() {
   const show: Record<string, boolean> = {
     pinDiameter: params.joints === 'pins', pinDepth: params.joints === 'pins', pinClearance: params.joints === 'pins',
     boltDiameter: params.joints === 'bolts', jointSpacing: params.joints !== 'none',
-    gasketWidth: params.seamGasket, gasketDepth: params.seamGasket, slotClearance: params.baseSlotDepth > 0,
+    sealWidth: params.seam !== 'flat', sealDepth: params.seam !== 'flat', sealClearance: params.seam !== 'flat',
+    lipThickness: params.lipWidth > 0, basePegs: params.lipWidth > 0, pegDiameter: params.lipWidth > 0 && params.basePegs,
+    bossClearance: params.baseBossHeight > 0,
   };
   for (const [k, v] of Object.entries(show))
     document.querySelector<HTMLElement>(`[data-key="${k}"]`)?.classList.toggle('hidden', !v);
@@ -373,6 +386,11 @@ function showResult(res: MouldResult) {
   document.querySelector<HTMLElement>('[data-dl="pins"]')!.classList.toggle('hidden', !res.pins);
   document.querySelector<HTMLElement>('[data-dl="gasket"]')!.classList.toggle('hidden', !res.gasket);
   document.getElementById('showGasketLabel')!.classList.toggle('hidden', !res.gasket);
+  document.getElementById('printHint')!.textContent = res.printUpright
+    ? 'Halves are exported standing on their bottom lip (add supports under the top of the shell).'
+    : res.seam === 'tongue'
+      ? 'Half B is exported lying on its split face; half A (with the tongue) stands on its bottom lip.'
+      : 'Halves are exported lying on their flat split face, ready to print.';
   document.getElementById('results')!.classList.remove('hidden');
   applyVisibility();
 }
@@ -407,7 +425,8 @@ for (const id of ['showModel', 'showA', 'showB', 'showBase', 'showGasket']) docu
 function orientForPrint(m: Mesh, which: 'halfA' | 'halfB' | 'base', res: MouldResult): Mesh {
   const p = new Float32Array(m.positions);
   const mtx = new THREE.Matrix4();
-  if (which !== 'base') {
+  const flat = !res.printUpright && !(which === 'halfA' && res.seam === 'tongue');
+  if (which !== 'base' && flat) {
     // Half A's split face points along +axis, half B's along -axis; turn that normal to -Z.
     const sgn = which === 'halfA' ? 1 : -1;
     if (res.splitAxis === 'x') mtx.makeRotationY((sgn * Math.PI) / 2);
