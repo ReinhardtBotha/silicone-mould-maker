@@ -149,7 +149,7 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
   const z0 = minZ;
 
   const lateral = Math.max(g + w + Math.max(fw, P.lipWidth) + P.baseMargin + 1, g + R + w + 1);
-  const top = Math.max(g + w + P.funnelHeight + w * 2 + 2, g + R + w + 1);
+  const top = Math.max(g + w + 3 + P.funnelHeight + w * 3 + 2, g + R + w + 1);
   const bossH = Math.max(0, P.baseBossHeight);
   const bottom = Math.max(P.baseThickness + bossH + 2, g + R + 1);
   const ext = Math.max(maxX - minX + 2 * lateral, maxY - minY + 2 * lateral, maxZ - minZ + top + bottom);
@@ -286,8 +286,6 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
 
   const mp = peakOf(mainSlot);
   const pour = { x: ox + mp.i * h, y: oy + mp.j * h, z: oz + mp.k * h };
-  const pourExit = exitAbove(mp.i, mp.j, mp.k);
-  const zOut = 'zExit' in pourExit ? pourExit.zExit : pour.z + w;
 
   const traps: Trap[] = [];
   const pocketSlots = deaths.filter((d) => d.depth >= P.ventMinPocket);
@@ -308,6 +306,38 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
   const vents = traps.filter((t) => t.vented) as (Trap & { zExit: number })[];
   const rv0 = P.ventDiameter / 2;
   const rp = P.pourDiameter / 2, rv = P.ventDiameter / 2, H = P.funnelHeight;
+
+  // ---- pour neck ----------------------------------------------------------------------------------
+  // Add a vertical channel as wide as the pour hole above the cavity's top (with a 45° taper below it),
+  // and let the shell wrap around cavity + channel. On narrow / pointy tops the shell then widens into a
+  // collar the funnel sits on, instead of the hole eating the whole tip.
+  const zNeck = pour.z + w + 3; // top of the neck = start of the funnel flare
+  {
+    const k = 2; // fillet radius of the blend
+    const reach = rp + w + fw + k + 2;
+    const SQ = Math.SQRT1_2;
+    const kLo = Math.max(kz0, Math.floor((pour.z - rp - reach - oz) / h));
+    for (let kk = kLo; kk < nz; kk++) {
+      const z = oz + kk * h;
+      for (let j = 0; j < ny; j++) {
+        const dy = oy + j * h - pour.y;
+        if (Math.abs(dy) > reach) continue;
+        for (let i = 0; i < nx; i++) {
+          const dx = ox + i * h - pour.x;
+          if (Math.abs(dx) > reach) continue;
+          const rho = Math.hypot(dx, dy);
+          const ds = Math.max(rho - rp, (rho - rp + (pour.z - z)) * SQ, z - zNeck);
+          const id = i + j * sy + kk * sz;
+          const a = phi[id];
+          const hh = Math.max(k - Math.abs(a - ds), 0) / k;
+          phi[id] = Math.min(a, ds) - (hh * hh * k) / 4;
+        }
+      }
+    }
+    // The neck adds a little silicone: recount the cavity.
+    cavCount = 0;
+    for (let q = kz0 * sz; q < N; q++) if (!inside[q] && phi[q] <= 0) cavCount++;
+  }
 
   // ---- base / lip / seam geometry ----------------------------------------------------------------
   // Below z0 the shell walls are a straight extrusion of their outline at z0. They wrap around the raised
@@ -342,7 +372,8 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
   const gc = w + 0.8 + grooveW / 2; // seal centre line, just outside the shell wall
   /** Negative where the gasket channel must stay closed (around the pour hole and vents that cross the seam). */
   const grooveKeepOut = (x: number, y: number, z: number) => {
-    let e = -Math.max(Math.hypot(x - pour.x, y - pour.y) - (rp + w * 1.5), pour.z - 1 - z);
+    // No tongue / groove on the funnel itself.
+    let e = Math.max(-Math.max(Math.hypot(x - pour.x, y - pour.y) - (rp + w * 1.5), pour.z - 1 - z), z - (zNeck - 1));
     for (const v of vents) e = Math.max(e, -Math.max(Math.hypot(x - v.x, y - v.y) - (rv + 1), v.z - 1 - z));
     return e;
   };
@@ -452,10 +483,10 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
             }
           // funnel
           const rho = Math.hypot(x - pour.x, y - pour.y);
-          const rIn = rp + Math.max(0, z - zOut);
+          const rIn = rp + Math.max(0, z - zNeck);
           if (H > 0) {
-            const thick = z > zOut ? w * 1.42 : w;
-            f = Math.min(f, Math.max(rIn - rho, rho - rIn - thick, pour.z - z, z - (zOut + H)));
+            const thick = z > zNeck ? w * 1.42 : w;
+            f = Math.min(f, Math.max(rIn - rho, rho - rIn - thick, zNeck - w - z, z - (zNeck + H)));
           }
           f = Math.max(f, -Math.max(rho - rIn, pour.z - h * 0.5 - z));
           // vents
