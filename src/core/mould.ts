@@ -29,18 +29,33 @@ export interface MouldParams {
   ventDiameter: number;
   /** Ignore air pockets shallower than this (mm). */
   ventMinPocket: number;
-  /** Plate thickness below the slot (mm). */
   baseThickness: number;
+  /** How far the base plate sticks out beyond the bottom lip (mm). */
   baseMargin: number;
-  /** Depth of the slot in the base plate that the shell walls drop into (mm). 0 = flat seat. */
-  baseSlotDepth: number;
-  /** Gap on each side of the shell wall inside the base slot (mm). */
-  slotClearance: number;
-  /** Cut a gasket channel into both split faces and export a matching gasket strip. */
-  seamGasket: boolean;
-  gasketWidth: number;
-  /** Channel depth in each half (mm). The gasket is 2 x depth + 0.4 mm thick so it gets squeezed. */
-  gasketDepth: number;
+  /** Height of the raised platform the master sits on; the shell walls wrap around it (mm). */
+  baseBossHeight: number;
+  /** Gap between the platform and the shell's inner wall (mm). */
+  bossClearance: number;
+  /** Width of the outward lip at the bottom of each half, clamped to the base plate (mm). */
+  lipWidth: number;
+  lipThickness: number;
+  /** Pegs on the base plate that fit holes in the bottom lip. */
+  basePegs: boolean;
+  pegDiameter: number;
+  /**
+   * Seal along the split faces:
+   *  tongue = rib on half A fitting a groove in half B (printed in one piece),
+   *  gasket = channel in both faces + separate gasket strip, flat = plain faces.
+   */
+  seam: 'tongue' | 'gasket' | 'flat';
+  /** Tongue / gasket width (mm). */
+  sealWidth: number;
+  /** Tongue height, or total channel depth for the gasket (mm). */
+  sealDepth: number;
+  /** Fit clearance per side for the groove (mm). */
+  sealClearance: number;
+  /** Export halves standing on their bottom lip (true) or lying on the split face (false; not possible for the tongue half). */
+  printUpright: boolean;
   /** Grid cells along the longest side of the working volume. */
   resolution: number;
 }
@@ -65,12 +80,18 @@ export const defaultParams: MouldParams = {
   ventDiameter: 3,
   ventMinPocket: 1.5,
   baseThickness: 3,
-  baseMargin: 4,
-  baseSlotDepth: 5,
-  slotClearance: 0.25,
-  seamGasket: true,
-  gasketWidth: 2.2,
-  gasketDepth: 0.8,
+  baseMargin: 1.5,
+  baseBossHeight: 3,
+  bossClearance: 0.2,
+  lipWidth: 12,
+  lipThickness: 3,
+  basePegs: true,
+  pegDiameter: 4,
+  seam: 'tongue',
+  sealWidth: 2,
+  sealDepth: 1.6,
+  sealClearance: 0.2,
+  printUpright: true,
   resolution: 170,
 };
 
@@ -91,6 +112,10 @@ export interface MouldResult {
   /** Flat gasket strip for the split-face channel, laid out for printing (x = along seam, y = height, z = thickness). */
   gasket: Mesh | null;
   gasketThickness: number;
+  seam: MouldParams['seam'];
+  printUpright: boolean;
+  /** Bottom of the shell halves (underside of the lip) — they stand on this plane. */
+  zBottom: number;
   splitAxis: 'x' | 'y';
   splitPos: number;
   z0: number;
@@ -123,10 +148,10 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
   const fw = P.flangeWidth, ft = P.flangeThickness;
   const z0 = minZ;
 
-  const lateral = Math.max(g + w + fw + P.baseMargin + 1, g + R + w + 1);
+  const lateral = Math.max(g + w + Math.max(fw, P.lipWidth) + P.baseMargin + 1, g + R + w + 1);
   const top = Math.max(g + w + P.funnelHeight + w * 2 + 2, g + R + w + 1);
-  const slotD = Math.max(0, P.baseSlotDepth);
-  const bottom = Math.max(P.baseThickness + slotD + 2, g + R + 1);
+  const bossH = Math.max(0, P.baseBossHeight);
+  const bottom = Math.max(P.baseThickness + bossH + 2, g + R + 1);
   const ext = Math.max(maxX - minX + 2 * lateral, maxY - minY + 2 * lateral, maxZ - minZ + top + bottom);
   const h = Math.max(0.25, ext / P.resolution);
   const pad = 3 * h;
@@ -284,9 +309,11 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
   const rv0 = P.ventDiameter / 2;
   const rp = P.pourDiameter / 2, rv = P.ventDiameter / 2, H = P.funnelHeight;
 
-  // ---- base slot & seam gasket geometry -----------------------------------------------------------
-  // Below z0 the shell walls are a straight extrusion of their outline at z0, so they drop into the base slot.
-  const zb = z0 - slotD;
+  // ---- base / lip / seam geometry ----------------------------------------------------------------
+  // Below z0 the shell walls are a straight extrusion of their outline at z0. They wrap around the raised
+  // platform of the base plate and end in an outward lip that stands on the plate at zb.
+  const zb = z0 - bossH;
+  const lipW = Math.max(0, P.lipWidth), lipT = Math.max(0, P.lipThickness);
   const kb = Math.min(nz - 1, kz0 + 1);
   const phi2 = phi.slice(kb * sz, kb * sz + sz);
   const nT = sAxis === 0 ? ny : nx;
@@ -304,9 +331,15 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
       phiP[tI + nT * k] = va + (vb - va) * sFr;
     }
   }
-  const gW = P.gasketWidth, gd = P.gasketDepth;
-  const useGasket = P.seamGasket && gW > 0 && gd > 0 && gd < ft - 0.6 && w + 0.8 + gW + 0.8 <= w + fw;
-  const gc = w + 0.8 + gW / 2; // channel centre line, just outside the shell wall
+  const sc = Math.max(0, P.sealClearance);
+  const sw = Math.max(0.6, P.sealWidth), sd = Math.max(0.3, P.sealDepth);
+  const grooveW = sw + 2 * sc; // channel / groove width
+  const sealFits = w + 0.8 + grooveW + 0.8 <= w + fw;
+  const useGasket = P.seam === 'gasket' && sealFits && sd / 2 < ft - 0.6;
+  const useTongue = P.seam === 'tongue' && sealFits && sd + sc < ft - 0.6;
+  const gd = useTongue ? sd + sc : sd / 2; // groove depth in half B (tongue) or in each half (gasket)
+  const gW = grooveW;
+  const gc = w + 0.8 + grooveW / 2; // seal centre line, just outside the shell wall
   /** Negative where the gasket channel must stay closed (around the pour hole and vents that cross the seam). */
   const grooveKeepOut = (x: number, y: number, z: number) => {
     let e = -Math.max(Math.hypot(x - pour.x, y - pour.y) - (rp + w * 1.5), pour.z - 1 - z);
@@ -329,7 +362,7 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
   };
   if (P.joints !== 'none' && fw >= 2 * rj + 2) {
     // Pins / bolts sit outside the gasket channel when there is one.
-    const target = useGasket ? Math.min(Math.max(w + fw / 2, gc + gW / 2 + 1 + rj), w + fw - rj - 0.8) : w + fw / 2;
+    const target = useGasket || useTongue ? Math.min(Math.max(w + fw / 2, gc + gW / 2 + 1 + rj), w + fw - rj - 0.8) : w + fw / 2;
     const cands: { t: number; z: number }[] = [];
     const si = Math.round(sF);
     for (let k = kz0; k < nz; k++)
@@ -364,6 +397,27 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
     }
   }
 
+  // ---- base pegs through the bottom lip ------------------------------------------------------------
+  const pegs: { x: number; y: number }[] = [];
+  const pr = P.pegDiameter / 2;
+  if (P.basePegs && lipW >= 2 * pr + 3 && lipT > 0.8) {
+    const target = w + lipW / 2;
+    const cands: { x: number; y: number; d: number }[] = [];
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        if (Math.abs(phi2[i + j * sy] - target) > 0.6 * h) continue;
+        const x = ox + i * h, y = oy + j * h;
+        const d = Math.abs((sAxis === 0 ? x : y) - sp);
+        if (d < ft + pr + 2) continue; // keep off the flanges at the split
+        cands.push({ x, y, d });
+      }
+    // Farthest from the split first, so each half gets a peg at its far end.
+    cands.sort((a, b) => b.d - a.d);
+    const spacing = Math.max(P.jointSpacing, pr * 6);
+    for (const c of cands) if (!pegs.some((q) => Math.hypot(q.x - c.x, q.y - c.y) < spacing)) pegs.push(c);
+  }
+  const pegHoleR = pr + 0.2;
+
   // ---- shell halves ---------------------------------------------------------------------------
   const field = new Float32Array(N);
 
@@ -381,13 +435,21 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
           const ds = s - sp;
           let f = Math.max(-f0, f0 - w);
           f = Math.min(f, Math.max(Math.abs(ds) - ft, -f0, f0 - (w + fw)));
+          // bottom lip
+          if (lipT > 0 && lipW > 0) f = Math.min(f, Math.max(z - (zb + lipT), -f0, f0 - (w + lipW)));
           f = Math.max(f, zb - z);
-          // gasket channel in the split face
-          if (useGasket && Math.abs(ds) < gd + 2 * h) {
+          // gasket channel in both faces, or the groove for the tongue in half B
+          if ((useGasket || (useTongue && side > 0)) && Math.abs(ds) < gd + 2 * h) {
             const fp = phiP[(sAxis === 0 ? j : i) + nT * k];
             const groove = Math.max(Math.abs(ds) - gd, Math.abs(fp - gc) - gW / 2, grooveKeepOut(x, y, z));
             f = Math.max(f, -groove);
           }
+          // holes in the lip for the base pegs
+          if (z < zb + lipT + 2 * h)
+            for (const q of pegs) {
+              const r = Math.hypot(x - q.x, y - q.y);
+              if (r < pegHoleR + 2 * h) f = Math.max(f, -(r - pegHoleR - Math.max(0, z - (zb + lipT - 0.4))));
+            }
           // funnel
           const rho = Math.hypot(x - pour.x, y - pour.y);
           const rIn = rp + Math.max(0, z - zOut);
@@ -413,6 +475,13 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
           }
           // keep one side of the split plane
           f = Math.max(f, side < 0 ? ds : -ds);
+          // tongue on half A: a rib standing out of the split face with a chamfered tip
+          if (useTongue && side < 0 && ds > -2 * h && ds < sd + 2 * h) {
+            const fp = phiP[(sAxis === 0 ? j : i) + nT * k];
+            const half = sw / 2 - Math.max(0, ds - (sd - 0.4));
+            const tongue = Math.max(-ds, ds - sd, Math.abs(fp - gc) - half, zb - z, grooveKeepOut(x, y, z));
+            f = Math.min(f, tongue);
+          }
           field[id] = f;
         }
       }
@@ -421,7 +490,8 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
     const eps = h * 0.02;
     taubinSmooth(m, 3, (x, y, z) => {
       const ad = Math.abs((sAxis === 0 ? x : y) - sp);
-      return ad < eps || (useGasket && Math.abs(ad - gd) < eps) || Math.abs(z - zb) < eps;
+      return ad < eps || ((useGasket || useTongue) && (Math.abs(ad - gd) < eps || Math.abs(ad - sd) < eps)) ||
+        Math.abs(z - zb) < eps || Math.abs(z - (zb + lipT)) < eps;
     });
     return m;
   };
@@ -432,17 +502,21 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
   const halfB = buildHalf(1);
 
   // ---- base plate ------------------------------------------------------------------------------
+  // Flat plate under the lip + raised platform (the master sits on it, the shell walls wrap around it)
+  // + pegs that drop into holes in the lip.
   progress('Building base plate', 0.85);
-  const sc = Math.max(0, P.slotClearance), lead = 0.8;
-  const zFloor = zb - (slotD > 0 ? sc : 0);
+  const bc = Math.max(0, P.bossClearance);
+  const zPlate = zb - P.baseThickness;
+  const pegH = Math.max(0.8, lipT - 0.3);
   // Shallow pocket matching the master's footprint so it can be located and glued down accurately.
-  const pocketDepth = Math.min(1, P.baseThickness * 0.4);
+  const pocketDepth = bossH > 0 ? Math.min(1, bossH * 0.4) : 0;
   const fp = new Uint8Array(nx * ny), nfp = new Uint8Array(nx * ny);
   for (let q = 0; q < nx * ny; q++) { fp[q] = inside[q + kb * sz]; nfp[q] = fp[q] ? 0 : 1; }
   const dOut = edt3(fp, nx, ny, 1), dIn = edt3(nfp, nx, ny, 1);
   const foot = new Float32Array(nx * ny);
   for (let q = 0; q < nx * ny; q++)
     foot[q] = fp[q] ? -Math.max(0, Math.sqrt(dIn[q]) - 0.5) * h : Math.max(0, Math.sqrt(dOut[q]) - 0.5) * h;
+  const plateReach = w + Math.max(lipW, fw) + P.baseMargin;
   for (let k = 0; k < nz; k++) {
     const z = oz + k * h;
     for (let j = 0; j < ny; j++)
@@ -451,30 +525,27 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
         if (i === 0 || j === 0 || k === 0 || i === nx - 1 || j === ny - 1 || k === nz - 1) { field[id] = 1; continue; }
         const x = ox + i * h, y = oy + j * h;
         const f2 = phi2[i + j * sy];
-        let f = Math.max(z - z0, zFloor - P.baseThickness - z, f2 - (w + fw + P.baseMargin));
-        if (slotD > 0) {
-          // Slot for the shell wall + flange, with a lead-in chamfer on the outer edge only
-          // (so no silicone pools in a chamfer on the cavity side).
-          const ds = Math.abs((sAxis === 0 ? x : y) - sp);
-          const c = Math.max(0, z - (z0 - lead));
-          const wallSlot = Math.max(-sc - f2, f2 - (w + sc + c));
-          const flangeSlot = Math.max(ds - (ft + sc + c), -sc - f2, f2 - (w + fw + sc + c));
-          f = Math.max(f, -Math.max(Math.min(wallSlot, flangeSlot), zFloor - z));
+        let f = Math.max(z - zb, zPlate - z, f2 - plateReach);
+        if (bossH > 0) f = Math.min(f, Math.max(z - z0, zb - h - z, f2 + bc));
+        for (const q of pegs) {
+          const r = Math.hypot(x - q.x, y - q.y);
+          if (r > pr + 2 * h) continue;
+          f = Math.min(f, Math.max(r - pr + Math.max(0, z - (zb + pegH - 0.5)), z - (zb + pegH), zb - h - z));
         }
-        f = Math.max(f, -Math.max(foot[i + j * sy] - 0.2, z0 - pocketDepth - z));
+        if (pocketDepth > 0) f = Math.max(f, -Math.max(foot[i + j * sy] - 0.2, z0 - pocketDepth - z));
         field[id] = f;
       }
   }
   const base = marchingCubes(field, grid);
   taubinSmooth(base, 2, (_x, _y, z) =>
-    [z0, zFloor - P.baseThickness, z0 - pocketDepth, zFloor].some((zz) => Math.abs(z - zz) < h * 0.02));
+    [z0, zb, zPlate, z0 - pocketDepth, zb + pegH].some((zz) => Math.abs(z - zz) < h * 0.02));
 
   // ---- gasket strip -------------------------------------------------------------------------------
   let gasket: Mesh | null = null;
   const gT = 2 * gd + 0.4;
   if (useGasket) {
     progress('Building gasket', 0.95);
-    const gWg = Math.max(0.6, gW - 0.3);
+    const gWg = sw; // channel is sw + 2 x clearance wide
     const gg: Grid = { h, ox: oT, oy: oz, oz: -2 * h, nx: nT, ny: nz, nz: Math.ceil((gT + 4 * h) / h) + 1 };
     const gf = new Float32Array(gg.nx * gg.ny * gg.nz);
     for (let u = 0; u < gg.nz; u++)
@@ -503,6 +574,9 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
     pins: usePins && bolts.length ? makePins(bolts.length, P.pinDiameter, 2 * pinDepth - 0.4) : null,
     gasket,
     gasketThickness: gT,
+    seam: useTongue ? 'tongue' : useGasket ? 'gasket' : 'flat',
+    printUpright: P.printUpright || useTongue,
+    zBottom: zb,
     splitAxis: P.splitAxis, splitPos: sp, z0,
     stats: {
       voxelSize: h,
