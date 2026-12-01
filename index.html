@@ -55,6 +55,7 @@
           <label><input type="checkbox" id="showA" checked /> Half A</label>
           <label><input type="checkbox" id="showB" checked /> Half B</label>
           <label><input type="checkbox" id="showBase" checked /> Base</label>
+          <label id="showGasketLabel"><input type="checkbox" id="showGasket" checked /> Gasket</label>
         </div>
         <div class="downloads">
           <button data-dl="halfA">Half A .stl</button>
@@ -62,6 +63,7 @@
           <button data-dl="base">Base plate .stl</button>
           <button data-dl="master">Master (oriented) .stl</button>
           <button data-dl="pins" class="hidden">Alignment pins .stl</button>
+          <button data-dl="gasket" class="hidden">Seam gasket .stl</button>
         </div>
         <p class="hint">Halves are exported lying on their flat split face, ready to print.</p>
       </section>
@@ -69,9 +71,10 @@
       <details class="howto">
         <summary>How to cast</summary>
         <ol>
-          <li>Print both shell halves and the base plate (PLA/PETG, 3+ walls). Print the master too if you don't have it.</li>
+          <li>Print both shell halves and the base plate (PLA/PETG, 3+ walls). Print the seam gasket in TPU (or use 2 mm silicone O-ring cord). Print the master too if you don't have it.</li>
           <li>Glue the master into the matching footprint pocket in the base plate (hot glue or CA).</li>
-          <li>Close the halves around the master — push the alignment pins into the sockets (or use M3 bolts if you picked bolts) — and hold them shut with spring or bar clamps on the flanges. Seat the shell inside the ridge and seal the seams with hot glue or plasticine.</li>
+          <li>Lay the gasket into the channel of one half, then close the halves around the master — push the alignment pins into the sockets (or use M3 bolts if you picked bolts) — and hold them shut with spring or bar clamps on the flanges.</li>
+          <li>Press a thin roll of plasticine/clay (or a bead of hot glue) into the base slot, then push the closed shell down into the slot so the sealant squeezes up around the walls.</li>
           <li>Spray mould release if your silicone needs it. Mix and degas the silicone, then pour slowly in a thin stream into the funnel until it reaches the vents and the funnel.</li>
           <li>After curing, remove the clamps and open the shell, cut the silicone along one side if needed to release the master. Put the silicone back in the shell for support when casting resin through the bottom opening.</li>
         </ol>

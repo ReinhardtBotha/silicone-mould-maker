@@ -31,6 +31,7 @@ ok = checkClosed('halfA', res.halfA) && ok;
 ok = checkClosed('halfB', res.halfB) && ok;
 ok = checkClosed('base', res.base) && ok;
 if (res.pins) ok = checkClosed('pins', res.pins) && ok;
+if (res.gasket) ok = checkClosed('gasket', res.gasket) && ok;
 mkdirSync(process.argv[3] ?? 'out', { recursive: true });
 const dir = process.argv[3] ?? 'out';
 for (const [n, m] of [['halfA', res.halfA], ['halfB', res.halfB], ['base', res.base]] as const)

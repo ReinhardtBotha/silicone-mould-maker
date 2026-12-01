@@ -29,9 +29,18 @@ export interface MouldParams {
   ventDiameter: number;
   /** Ignore air pockets shallower than this (mm). */
   ventMinPocket: number;
+  /** Plate thickness below the slot (mm). */
   baseThickness: number;
   baseMargin: number;
-  baseRidge: boolean;
+  /** Depth of the slot in the base plate that the shell walls drop into (mm). 0 = flat seat. */
+  baseSlotDepth: number;
+  /** Gap on each side of the shell wall inside the base slot (mm). */
+  slotClearance: number;
+  /** Cut a gasket channel into both split faces and export a matching gasket strip. */
+  seamGasket: boolean;
+  gasketWidth: number;
+  /** Channel depth in each half (mm). The gasket is 2 x depth + 0.4 mm thick so it gets squeezed. */
+  gasketDepth: number;
   /** Grid cells along the longest side of the working volume. */
   resolution: number;
 }
@@ -42,7 +51,7 @@ export const defaultParams: MouldParams = {
   smoothing: 6,
   splitAxis: 'x',
   splitOffset: 0,
-  flangeWidth: 10,
+  flangeWidth: 12,
   flangeThickness: 4,
   joints: 'pins',
   boltDiameter: 3.4,
@@ -57,7 +66,11 @@ export const defaultParams: MouldParams = {
   ventMinPocket: 1.5,
   baseThickness: 3,
   baseMargin: 4,
-  baseRidge: true,
+  baseSlotDepth: 5,
+  slotClearance: 0.25,
+  seamGasket: true,
+  gasketWidth: 2.2,
+  gasketDepth: 0.8,
   resolution: 170,
 };
 
@@ -75,6 +88,9 @@ export interface MouldResult {
   jointType: MouldParams['joints'];
   /** Loose alignment pins to print (only for joints = 'pins'). */
   pins: Mesh | null;
+  /** Flat gasket strip for the split-face channel, laid out for printing (x = along seam, y = height, z = thickness). */
+  gasket: Mesh | null;
+  gasketThickness: number;
   splitAxis: 'x' | 'y';
   splitPos: number;
   z0: number;
@@ -109,7 +125,8 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
 
   const lateral = Math.max(g + w + fw + P.baseMargin + 1, g + R + w + 1);
   const top = Math.max(g + w + P.funnelHeight + w * 2 + 2, g + R + w + 1);
-  const bottom = Math.max(P.baseThickness + 1, g + R + 1);
+  const slotD = Math.max(0, P.baseSlotDepth);
+  const bottom = Math.max(P.baseThickness + slotD + 2, g + R + 1);
   const ext = Math.max(maxX - minX + 2 * lateral, maxY - minY + 2 * lateral, maxZ - minZ + top + bottom);
   const h = Math.max(0.25, ext / P.resolution);
   const pad = 3 * h;
@@ -265,6 +282,37 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
   }
   const vents = traps.filter((t) => t.vented) as (Trap & { zExit: number })[];
   const rv0 = P.ventDiameter / 2;
+  const rp = P.pourDiameter / 2, rv = P.ventDiameter / 2, H = P.funnelHeight;
+
+  // ---- base slot & seam gasket geometry -----------------------------------------------------------
+  // Below z0 the shell walls are a straight extrusion of their outline at z0, so they drop into the base slot.
+  const zb = z0 - slotD;
+  const kb = Math.min(nz - 1, kz0 + 1);
+  const phi2 = phi.slice(kb * sz, kb * sz + sz);
+  const nT = sAxis === 0 ? ny : nx;
+  const oT = sAxis === 0 ? oy : ox;
+  const idOf = (sI: number, tI: number, k: number) => (sAxis === 0 ? sI + tI * sy + k * sz : tI + sI * sy + k * sz);
+  // phi sampled exactly on the split plane (linear interpolation between the two neighbouring grid slices).
+  const sF = (sp - (sAxis === 0 ? ox : oy)) / h;
+  const sI0 = Math.floor(sF), sFr = sF - sI0;
+  const phiP = new Float32Array(nT * nz);
+  for (let k = 0; k < nz; k++) {
+    const below = oz + k * h < z0;
+    for (let tI = 0; tI < nT; tI++) {
+      const a = idOf(sI0, tI, k), b = idOf(sI0 + 1, tI, k);
+      const va = below ? phi2[a - k * sz] : phi[a], vb = below ? phi2[b - k * sz] : phi[b];
+      phiP[tI + nT * k] = va + (vb - va) * sFr;
+    }
+  }
+  const gW = P.gasketWidth, gd = P.gasketDepth;
+  const useGasket = P.seamGasket && gW > 0 && gd > 0 && gd < ft - 0.6 && w + 0.8 + gW + 0.8 <= w + fw;
+  const gc = w + 0.8 + gW / 2; // channel centre line, just outside the shell wall
+  /** Negative where the gasket channel must stay closed (around the pour hole and vents that cross the seam). */
+  const grooveKeepOut = (x: number, y: number, z: number) => {
+    let e = -Math.max(Math.hypot(x - pour.x, y - pour.y) - (rp + w * 1.5), pour.z - 1 - z);
+    for (const v of vents) e = Math.max(e, -Math.max(Math.hypot(x - v.x, y - v.y) - (rv + 1), v.z - 1 - z));
+    return e;
+  };
 
   // ---- bolt / pin positions along the flange ------------------------------------------------------
   progress(P.joints === 'pins' ? 'Placing alignment pins' : 'Placing bolts', 0.45);
@@ -279,18 +327,17 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
     if (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz) return 1e9;
     return phi[i + j * sy + k * sz];
   };
-  const ridgeH = P.baseRidge ? 3 : 0;
   if (P.joints !== 'none' && fw >= 2 * rj + 2) {
-    const target = w + fw / 2;
+    // Pins / bolts sit outside the gasket channel when there is one.
+    const target = useGasket ? Math.min(Math.max(w + fw / 2, gc + gW / 2 + 1 + rj), w + fw - rj - 0.8) : w + fw / 2;
     const cands: { t: number; z: number }[] = [];
-    const si = Math.round(((sAxis === 0 ? 0 : 0) + sp - (sAxis === 0 ? ox : oy)) / h);
-    const nT = sAxis === 0 ? ny : nx;
+    const si = Math.round(sF);
     for (let k = kz0; k < nz; k++)
       for (let tI = 0; tI < nT; tI++) {
         const id = sAxis === 0 ? si + tI * sy + k * sz : tI + si * sy + k * sz;
         if (Math.abs(phi[id] - target) > 0.75 * h) continue;
         const t = (sAxis === 0 ? oy : ox) + tI * h, z = oz + k * h;
-        if (z < z0 + ridgeH + rj + 2.5) continue;
+        if (z < z0 + rj + 2.5) continue;
         cands.push({ t, z });
       }
     cands.sort((a, b) => a.z - b.z);
@@ -319,7 +366,6 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
 
   // ---- shell halves ---------------------------------------------------------------------------
   const field = new Float32Array(N);
-  const rp = P.pourDiameter / 2, rv = P.ventDiameter / 2, H = P.funnelHeight;
 
   const buildHalf = (side: -1 | 1) => {
     for (let k = 0; k < nz; k++) {
@@ -330,12 +376,18 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
           const x = ox + i * h;
           const id = i + j * sy + k * sz;
           if (i === 0 || j === 0 || k === 0 || i === nx - 1 || j === ny - 1 || k === nz - 1) { field[id] = 1; continue; }
-          const f0 = phi[id];
+          const f0 = z < z0 ? phi2[i + j * sy] : phi[id];
           const s = sAxis === 0 ? x : y, t = sAxis === 0 ? y : x;
           const ds = s - sp;
           let f = Math.max(-f0, f0 - w);
           f = Math.min(f, Math.max(Math.abs(ds) - ft, -f0, f0 - (w + fw)));
-          f = Math.max(f, z0 - z);
+          f = Math.max(f, zb - z);
+          // gasket channel in the split face
+          if (useGasket && Math.abs(ds) < gd + 2 * h) {
+            const fp = phiP[(sAxis === 0 ? j : i) + nT * k];
+            const groove = Math.max(Math.abs(ds) - gd, Math.abs(fp - gc) - gW / 2, grooveKeepOut(x, y, z));
+            f = Math.max(f, -groove);
+          }
           // funnel
           const rho = Math.hypot(x - pour.x, y - pour.y);
           const rIn = rp + Math.max(0, z - zOut);
@@ -367,7 +419,10 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
     }
     const m = marchingCubes(field, grid);
     const eps = h * 0.02;
-    taubinSmooth(m, 3, (x, y, z) => Math.abs((sAxis === 0 ? x : y) - sp) < eps || Math.abs(z - z0) < eps);
+    taubinSmooth(m, 3, (x, y, z) => {
+      const ad = Math.abs((sAxis === 0 ? x : y) - sp);
+      return ad < eps || (useGasket && Math.abs(ad - gd) < eps) || Math.abs(z - zb) < eps;
+    });
     return m;
   };
 
@@ -378,8 +433,8 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
 
   // ---- base plate ------------------------------------------------------------------------------
   progress('Building base plate', 0.85);
-  const kb = Math.min(nz - 1, kz0 + 1);
-  const clr = 0.3, rw = 1.6;
+  const sc = Math.max(0, P.slotClearance), lead = 0.8;
+  const zFloor = zb - (slotD > 0 ? sc : 0);
   // Shallow pocket matching the master's footprint so it can be located and glued down accurately.
   const pocketDepth = Math.min(1, P.baseThickness * 0.4);
   const fp = new Uint8Array(nx * ny), nfp = new Uint8Array(nx * ny);
@@ -395,18 +450,46 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
         const id = i + j * sy + k * sz;
         if (i === 0 || j === 0 || k === 0 || i === nx - 1 || j === ny - 1 || k === nz - 1) { field[id] = 1; continue; }
         const x = ox + i * h, y = oy + j * h;
-        const f2 = phi[i + j * sy + kb * sz];
-        let f = Math.max(z - z0, z0 - P.baseThickness - z, f2 - (w + fw + P.baseMargin));
-        if (P.baseRidge) {
+        const f2 = phi2[i + j * sy];
+        let f = Math.max(z - z0, zFloor - P.baseThickness - z, f2 - (w + fw + P.baseMargin));
+        if (slotD > 0) {
+          // Slot for the shell wall + flange, with a lead-in chamfer on the outer edge only
+          // (so no silicone pools in a chamfer on the cavity side).
           const ds = Math.abs((sAxis === 0 ? x : y) - sp);
-          f = Math.min(f, Math.max(z0 - z - h, z - (z0 + ridgeH), w + clr - f2, f2 - (w + clr + rw), ft + clr + 0.5 - ds));
+          const c = Math.max(0, z - (z0 - lead));
+          const wallSlot = Math.max(-sc - f2, f2 - (w + sc + c));
+          const flangeSlot = Math.max(ds - (ft + sc + c), -sc - f2, f2 - (w + fw + sc + c));
+          f = Math.max(f, -Math.max(Math.min(wallSlot, flangeSlot), zFloor - z));
         }
         f = Math.max(f, -Math.max(foot[i + j * sy] - 0.2, z0 - pocketDepth - z));
         field[id] = f;
       }
   }
   const base = marchingCubes(field, grid);
-  taubinSmooth(base, 2, (_x, _y, z) => Math.abs(z - z0) < h * 0.02 || Math.abs(z - (z0 - P.baseThickness)) < h * 0.02 || Math.abs(z - (z0 - pocketDepth)) < h * 0.02);
+  taubinSmooth(base, 2, (_x, _y, z) =>
+    [z0, zFloor - P.baseThickness, z0 - pocketDepth, zFloor].some((zz) => Math.abs(z - zz) < h * 0.02));
+
+  // ---- gasket strip -------------------------------------------------------------------------------
+  let gasket: Mesh | null = null;
+  const gT = 2 * gd + 0.4;
+  if (useGasket) {
+    progress('Building gasket', 0.95);
+    const gWg = Math.max(0.6, gW - 0.3);
+    const gg: Grid = { h, ox: oT, oy: oz, oz: -2 * h, nx: nT, ny: nz, nz: Math.ceil((gT + 4 * h) / h) + 1 };
+    const gf = new Float32Array(gg.nx * gg.ny * gg.nz);
+    for (let u = 0; u < gg.nz; u++)
+      for (let k = 0; k < nz; k++)
+        for (let tI = 0; tI < nT; tI++) {
+          const id = tI + nT * (k + nz * u);
+          if (u === 0 || k === 0 || tI === 0 || u === gg.nz - 1 || k === nz - 1 || tI === nT - 1) { gf[id] = 1; continue; }
+          const uu = gg.oz + u * h, z = oz + k * h, t = oT + tI * h;
+          const x = sAxis === 0 ? sp : t, y = sAxis === 0 ? t : sp;
+          gf[id] = Math.max(Math.abs(phiP[tI + nT * k] - gc) - gWg / 2, zb + 0.2 - z, -uu, uu - gT, grooveKeepOut(x, y, z));
+        }
+    gasket = marchingCubes(gf, gg);
+    if (gasket.index.length === 0) gasket = null;
+    else taubinSmooth(gasket, 4, (_x, y, z) => Math.abs(z) < h * 0.02 || Math.abs(z - gT) < h * 0.02 || Math.abs(y - (zb + 0.2)) < h * 0.02);
+  }
 
   // ---- stats ------------------------------------------------------------------------------------
   const vox = h * h * h;
@@ -418,6 +501,8 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
     joints: bolts,
     jointType: P.joints,
     pins: usePins && bolts.length ? makePins(bolts.length, P.pinDiameter, 2 * pinDepth - 0.4) : null,
+    gasket,
+    gasketThickness: gT,
     splitAxis: P.splitAxis, splitPos: sp, z0,
     stats: {
       voxelSize: h,
