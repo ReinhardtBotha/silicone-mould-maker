@@ -39,9 +39,13 @@ const advanced: Def[] = [
   { key: 'vents', label: 'Auto vents', tip: 'Drill vent holes above every pocket where air would be trapped.' },
   { key: 'ventDiameter', label: 'Vent Ø', min: 1, max: 6, step: 0.1, unit: 'mm', tip: 'Diameter of the air vents.' },
   { key: 'ventMinPocket', label: 'Min air pocket', min: 0.3, max: 10, step: 0.1, unit: 'mm', tip: 'Ignore air pockets shallower than this.' },
-  { key: 'baseThickness', label: 'Base thickness', min: 1.5, max: 10, step: 0.5, unit: 'mm', tip: 'Base plate thickness.' },
+  { key: 'seamGasket', label: 'Seam gasket channel', tip: 'Cuts a channel into both split faces, just outside the shell wall, for a gasket (printed TPU strip, silicone O-ring cord or a bead of hot glue). Stops silicone escaping along the side seams.' },
+  { key: 'gasketWidth', label: 'Gasket channel width', min: 1, max: 5, step: 0.1, unit: 'mm', tip: 'Width of the channel. 2.2 mm suits 2 mm O-ring cord.' },
+  { key: 'gasketDepth', label: 'Channel depth / half', min: 0.4, max: 2, step: 0.1, unit: 'mm', tip: 'Depth of the channel in each half. The printed gasket is 2 × depth + 0.4 mm thick so it gets squeezed when clamped.' },
+  { key: 'baseSlotDepth', label: 'Base slot depth', min: 0, max: 15, step: 0.5, unit: 'mm', tip: 'The shell walls and flanges extend this far down into a matching slot in the base plate, which seals the bottom. 0 = shell sits flat on the plate.' },
+  { key: 'slotClearance', label: 'Slot clearance', min: 0, max: 1, step: 0.05, unit: 'mm', tip: 'Gap on each side of the walls inside the slot. Smaller = tighter fit; fill the slot with clay or hot glue for a perfect seal.' },
+  { key: 'baseThickness', label: 'Base thickness', min: 1.5, max: 10, step: 0.5, unit: 'mm', tip: 'Base plate thickness under the slot.' },
   { key: 'baseMargin', label: 'Base margin', min: 1, max: 20, step: 0.5, unit: 'mm', tip: 'How far the base plate extends beyond the flange.' },
-  { key: 'baseRidge', label: 'Locating ridge', tip: 'Raised ridge on the base plate that the shell sits inside.' },
 ];
 
 const params: MouldParams = { ...defaultParams };
@@ -72,12 +76,12 @@ function renderParams(host: HTMLElement, defs: Def[]) {
       const inp = row.querySelector('input')!;
       inp.oninput = () => {
         const v = parseFloat(inp.value);
-        if (!isNaN(v)) { params[d.key] = v; saveParams(); if (d.key === 'splitOffset') updateSplitPreview(); }
+        if (!isNaN(v)) { params[d.key] = v; saveParams(); if (d.key === 'splitOffset') updateSplitPreview(); updateJointRows(); }
       };
     } else {
       row.innerHTML = `<span title="${d.tip}">${d.label}</span><input type="checkbox" ${params[d.key] ? 'checked' : ''} />`;
       const inp = row.querySelector('input')!;
-      inp.onchange = () => { params[d.key] = inp.checked; saveParams(); };
+      inp.onchange = () => { params[d.key] = inp.checked; saveParams(); updateJointRows(); };
     }
     if (d !== 'split') row.dataset.key = d.key;
     host.appendChild(row);
@@ -88,6 +92,7 @@ function updateJointRows() {
   const show: Record<string, boolean> = {
     pinDiameter: params.joints === 'pins', pinDepth: params.joints === 'pins', pinClearance: params.joints === 'pins',
     boltDiameter: params.joints === 'bolts', jointSpacing: params.joints !== 'none',
+    gasketWidth: params.seamGasket, gasketDepth: params.seamGasket, slotClearance: params.baseSlotDepth > 0,
   };
   for (const [k, v] of Object.entries(show))
     document.querySelector<HTMLElement>(`[data-key="${k}"]`)?.classList.toggle('hidden', !v);
@@ -150,7 +155,7 @@ let splitPlane: THREE.Mesh | null = null;
 let result: MouldResult | null = null;
 const resultGroup = new THREE.Group();
 scene.add(resultGroup);
-const parts: Record<'halfA' | 'halfB' | 'base', THREE.Mesh | null> = { halfA: null, halfB: null, base: null };
+const parts: Record<'halfA' | 'halfB' | 'base' | 'gasket', THREE.Mesh | null> = { halfA: null, halfB: null, base: null, gasket: null };
 
 function bounds(t: Float32Array) {
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
@@ -222,7 +227,8 @@ function clearResult() {
     resultGroup.remove(c);
     if (c instanceof THREE.Mesh) c.geometry.dispose();
   }
-  parts.halfA = parts.halfB = parts.base = null;
+  parts.halfA = parts.halfB = parts.base = parts.gasket = null;
+  gridHelper.position.z = 0;
   document.getElementById('results')!.classList.add('hidden');
 }
 
@@ -316,10 +322,25 @@ function showResult(res: MouldResult) {
   if (splitPlane) { scene.remove(splitPlane); splitPlane = null; }
   const colors = { halfA: 0x4f9dde, halfB: 0x58c48a, base: 0x9aa3b5 };
   for (const k of ['halfA', 'halfB', 'base'] as const) {
-    const m = new THREE.Mesh(toGeometry(res[k].positions, res[k].index), mat(colors[k], { transparent: true, opacity: 0.92 }));
+    const m = new THREE.Mesh(toGeometry(res[k].positions, res[k].index), mat(colors[k], k === 'base' ? {} : { transparent: true, opacity: 0.92 }));
     parts[k] = m;
     resultGroup.add(m);
   }
+  if (res.gasket) {
+    // The gasket is generated flat (x = along the seam, y = height, z = thickness); show it in the seam.
+    const src = res.gasket.positions, p = new Float32Array(src.length);
+    for (let i = 0; i < src.length; i += 3) {
+      const s = res.splitPos + src[i + 2] - res.gasketThickness / 2;
+      if (res.splitAxis === 'x') { p[i] = s; p[i + 1] = src[i]; } else { p[i] = src[i]; p[i + 1] = s; }
+      p[i + 2] = src[i + 1];
+    }
+    parts.gasket = new THREE.Mesh(toGeometry(p, res.gasket.index), mat(0xf08a3c));
+    resultGroup.add(parts.gasket);
+  }
+  // Drop the floor grid to the underside of the base plate so it doesn't show through the plate.
+  let minZ = 0;
+  for (let i = 2; i < res.base.positions.length; i += 3) minZ = Math.min(minZ, res.base.positions[i]);
+  gridHelper.position.z = minZ - 0.05;
   const markerGeo = new THREE.SphereGeometry(1.6, 16, 12);
   const pourMarker = new THREE.Mesh(markerGeo, new THREE.MeshBasicMaterial({ color: 0xffd34d }));
   pourMarker.position.set(res.pour.x, res.pour.y, res.pour.z);
@@ -350,6 +371,8 @@ function showResult(res: MouldResult) {
   }
   document.getElementById('trapList')!.innerHTML = html;
   document.querySelector<HTMLElement>('[data-dl="pins"]')!.classList.toggle('hidden', !res.pins);
+  document.querySelector<HTMLElement>('[data-dl="gasket"]')!.classList.toggle('hidden', !res.gasket);
+  document.getElementById('showGasketLabel')!.classList.toggle('hidden', !res.gasket);
   document.getElementById('results')!.classList.remove('hidden');
   applyVisibility();
 }
@@ -374,9 +397,10 @@ function applyVisibility() {
   if (parts.halfA) parts.halfA.visible = chk('showA');
   if (parts.halfB) parts.halfB.visible = chk('showB');
   if (parts.base) parts.base.visible = chk('showBase');
+  if (parts.gasket) parts.gasket.visible = chk('showGasket');
 }
 explode.oninput = applyVisibility;
-for (const id of ['showModel', 'showA', 'showB', 'showBase']) document.getElementById(id)!.onchange = applyVisibility;
+for (const id of ['showModel', 'showA', 'showB', 'showBase', 'showGasket']) document.getElementById(id)!.onchange = applyVisibility;
 
 // ---------------------------------------------------------------- export
 /** Rotates a shell half so its flat split face lies on the print bed (z = 0). */
@@ -419,8 +443,12 @@ document.querySelectorAll<HTMLButtonElement>('[data-dl]').forEach((b) => {
       return;
     }
     if (!result) return;
-    if (which === 'pins') {
-      if (result.pins) download(writeSTL(result.pins.positions, result.pins.index), `${safe}_mould_pins.stl`);
+    if (which === 'pins' || which === 'gasket') {
+      const m = result[which];
+      if (m) {
+        const o = orientForPrint(m, 'base', result);
+        download(writeSTL(o.positions, o.index), `${safe}_mould_${which}.stl`);
+      }
       return;
     }
     const k = which as 'halfA' | 'halfB' | 'base';
