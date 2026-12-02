@@ -29,7 +29,6 @@ export interface MouldParams {
   ventDiameter: number;
   /** Ignore air pockets shallower than this (mm). */
   ventMinPocket: number;
-  /** Plate thickness below the slot (mm). */
   baseThickness: number;
   /** How far the base plate sticks out beyond the bottom lip (mm). */
   baseMargin: number;
@@ -59,6 +58,8 @@ export interface MouldParams {
   printUpright: boolean;
   /** Grid cells along the longest side of the working volume. */
   resolution: number;
+  /** Density of the mixed silicone (g/ml), used to report the silicone needed in grams. */
+  siliconeDensity: number;
 }
 
 export const defaultParams: MouldParams = {
@@ -94,6 +95,7 @@ export const defaultParams: MouldParams = {
   sealClearance: 0.2,
   printUpright: true,
   resolution: 170,
+  siliconeDensity: 1.1,
 };
 
 export interface Point3 { x: number; y: number; z: number }
@@ -105,6 +107,8 @@ export interface MouldResult {
   base: Mesh;
   pour: Point3;
   traps: Trap[];
+  /** Base peg positions (x, y), at the bottom lip. */
+  pegs: { x: number; y: number }[];
   /** Bolt hole or pin socket centres on the split plane. */
   joints: Point3[];
   jointType: MouldParams['joints'];
@@ -125,6 +129,7 @@ export interface MouldResult {
     gridCells: number;
     modelVolumeMl: number;
     siliconeVolumeMl: number;
+    siliconeGrams: number;
     boxSiliconeVolumeMl: number;
     shellVolumeCm3: number;
     millis: number;
@@ -169,6 +174,13 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
   grid.nz = Math.ceil((maxZ + top + pad - grid.oz) / h) + 1;
   const { nx, ny, nz, ox, oy, oz } = grid;
   const N = nx * ny * nz, sy = nx, sz = nx * ny;
+  // Roughly 22 bytes per grid cell are live at peak. Browsers usually can't give one worker much more than ~2-4 GB.
+  const MAX_CELLS = 110e6;
+  if (N > MAX_CELLS)
+    throw new Error(
+      `Quality ${P.resolution} needs a ${nx}×${ny}×${nz} grid (${(N / 1e6).toFixed(0)}M cells, ≈${((N * 22) / 1e9).toFixed(1)} GB of memory), ` +
+      `which is more than a browser can handle. Try quality ${Math.floor(P.resolution * Math.cbrt(MAX_CELLS / N) / 10) * 10} or lower.`,
+    );
   const kz0 = Math.max(0, Math.ceil((z0 - oz) / h));
 
   // ---- master classification & distance fields ------------------------------------------------
@@ -217,8 +229,8 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
       else if (phi[q] <= 0) { cav[q] = 1; cavCount++; }
     }
 
-  const parent = new Int32Array(N).fill(-1);
-  const slotOf = new Int32Array(N).fill(-1);
+  let parent = new Int32Array(N).fill(-1);
+  let slotOf = new Int32Array(N).fill(-1);
   const birthK: number[] = [], birthId: number[] = [], sumI: number[] = [], sumJ: number[] = [], cnt: number[] = [];
   const deaths: { slot: number; depth: number }[] = [];
   const find = (a: number) => {
@@ -260,6 +272,7 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
       }
   const survivors = new Set<number>();
   for (let id = 0; id < N; id++) if (cav[id] && parent[id] >= 0) survivors.add(slotOf[find(id)]);
+  parent = slotOf = new Int32Array(0); // free ~8 bytes per cell before meshing
   if (survivors.size === 0) throw new Error('Could not find the silicone cavity — is the model closed (watertight) and in millimetres?');
   let mainSlot = -1;
   for (const s of survivors) if (mainSlot < 0 || birthK[s] > birthK[mainSlot] || (birthK[s] === birthK[mainSlot] && cnt[s] > cnt[mainSlot])) mainSlot = s;
@@ -430,23 +443,63 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
   }
 
   // ---- base pegs through the bottom lip ------------------------------------------------------------
+  // The lip's centre line is traced on each half separately and the same number of pegs is spaced
+  // evenly along each, so both halves get matching pegs whatever the grid resolution.
   const pegs: { x: number; y: number }[] = [];
   const pr = P.pegDiameter / 2;
   if (P.basePegs && lipW >= 2 * pr + 3 && lipT > 0.8) {
     const target = w + lipW / 2;
-    const cands: { x: number; y: number; d: number }[] = [];
+    const keepOff = ft + pr + 2; // stay clear of the side flanges at the split
+    // Centre of the footprint along the split plane, used as the origin for ordering points by angle.
+    let ct = 0, cn = 0;
     for (let j = 0; j < ny; j++)
-      for (let i = 0; i < nx; i++) {
-        if (Math.abs(phi2[i + j * sy] - target) > 0.6 * h) continue;
-        const x = ox + i * h, y = oy + j * h;
-        const d = Math.abs((sAxis === 0 ? x : y) - sp);
-        if (d < ft + pr + 2) continue; // keep off the flanges at the split
-        cands.push({ x, y, d });
+      for (let i = 0; i < nx; i++)
+        if (phi2[i + j * sy] <= 0) { ct += sAxis === 0 ? oy + j * h : ox + i * h; cn++; }
+    ct = cn ? ct / cn : 0;
+    const BINS = 240;
+    const halves = [-1, 1].map((side) => {
+      const sum = Array.from({ length: BINS }, () => ({ s: 0, t: 0, n: 0 }));
+      const cands: { s: number; t: number }[] = [];
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+          if (Math.abs(phi2[i + j * sy] - target) > 0.6 * h) continue;
+          const s0 = sAxis === 0 ? ox + i * h : oy + j * h, t0 = sAxis === 0 ? oy + j * h : ox + i * h;
+          const a = side * (s0 - sp);
+          if (a < keepOff) continue;
+          const th = Math.atan2(t0 - ct, a); // (-90°, 90°) across this half
+          const b = Math.min(BINS - 1, Math.floor(((th + Math.PI / 2) / Math.PI) * BINS));
+          sum[b].s += s0; sum[b].t += t0; sum[b].n++;
+          cands.push({ s: s0, t: t0 });
+        }
+      let path = sum.filter((b) => b.n).map((b) => ({ s: b.s / b.n, t: b.t / b.n }));
+      // Smooth out voxel jaggies so the measured length (and so the peg count) doesn't depend on resolution.
+      for (let pass = 0; pass < 4; pass++)
+        path = path.map((p, q) => {
+          if (q === 0 || q === path.length - 1) return p;
+          return { s: (path[q - 1].s + 2 * p.s + path[q + 1].s) / 4, t: (path[q - 1].t + 2 * p.t + path[q + 1].t) / 4 };
+        });
+      const cum = [0];
+      for (let q = 1; q < path.length; q++) cum.push(cum[q - 1] + Math.hypot(path[q].s - path[q - 1].s, path[q].t - path[q - 1].t));
+      return { path, cum, len: cum[cum.length - 1] ?? 0, cands };
+    });
+    const avgLen = (halves[0].len + halves[1].len) / 2;
+    const n = Math.max(2, Math.round(avgLen / Math.max(P.jointSpacing, pr * 6)));
+    for (const hv of halves) {
+      if (hv.path.length < 2 || !hv.cands.length) continue;
+      for (let q = 0; q < n; q++) {
+        const at = ((q + 0.5) / n) * hv.len;
+        let m = 1;
+        while (m < hv.cum.length - 1 && hv.cum[m] < at) m++;
+        const f = (at - hv.cum[m - 1]) / Math.max(1e-9, hv.cum[m] - hv.cum[m - 1]);
+        const ps = hv.path[m - 1].s + (hv.path[m].s - hv.path[m - 1].s) * f;
+        const pt = hv.path[m - 1].t + (hv.path[m].t - hv.path[m - 1].t) * f;
+        // Snap onto the actual lip centre line (the averaged path can cut corners on concave outlines).
+        let best = hv.cands[0], bd = Infinity;
+        for (const c of hv.cands) { const d = (c.s - ps) ** 2 + (c.t - pt) ** 2; if (d < bd) { bd = d; best = c; } }
+        if (pegs.some((p) => Math.hypot((sAxis === 0 ? p.x : p.y) - best.s, (sAxis === 0 ? p.y : p.x) - best.t) < 2 * pr + 3)) continue;
+        pegs.push(sAxis === 0 ? { x: best.s, y: best.t } : { x: best.t, y: best.s });
       }
-    // Farthest from the split first, so each half gets a peg at its far end.
-    cands.sort((a, b) => b.d - a.d);
-    const spacing = Math.max(P.jointSpacing, pr * 6);
-    for (const c of cands) if (!pegs.some((q) => Math.hypot(q.x - c.x, q.y - c.y) < spacing)) pegs.push(c);
+    }
   }
   const pegHoleR = pr + 0.2;
 
@@ -602,6 +655,7 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
   return {
     halfA, halfB, base, pour, traps,
     joints: bolts,
+    pegs,
     jointType: P.joints,
     pins: usePins && bolts.length ? makePins(bolts.length, P.pinDiameter, 2 * pinDepth - 0.4) : null,
     gasket,
@@ -615,6 +669,7 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
       gridCells: N,
       modelVolumeMl: modelVol / 1000,
       siliconeVolumeMl: (cavCount * vox) / 1000,
+      siliconeGrams: ((cavCount * vox) / 1000) * P.siliconeDensity,
       boxSiliconeVolumeMl: Math.max(0, bw * bd * bh - modelVol) / 1000,
       shellVolumeCm3: (signedVolume(halfA) + signedVolume(halfB) + signedVolume(base)) / 1000,
       millis: performance.now() - t0,
