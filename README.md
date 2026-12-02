@@ -27,7 +27,8 @@ mould (where resin is poured in later), so orient the model with its flat bottom
 - **Shape smoothing**: bridges narrow gaps and concave detail (for example between arms and body) so
   the shell is simpler and has fewer air traps. Set it to 0 to follow the model as closely as possible.
 - **Split plane / offset**: where the shell is cut into two halves.
-- **Quality**: the voxel grid resolution. Higher settings give smoother shells but take more time and memory.
+- **Quality**: the voxel grid resolution. Higher settings give smoother shells but take more time and memory, which grows with the cube of this setting. If the grid would be too big for a browser, the app says so and suggests a lower value.
+- **Silicone density** (Advanced): used to show the silicone needed in grams (default 1.10 g/ml; check your silicone's datasheet).
 - **Halves joined by** (Advanced): alignment pins + clamps (default), bolts, or nothing. Pin diameter, socket depth and clearance are adjustable; the pins can be printed from the exported pins STL or replaced with metal dowels / filament offcuts of the same diameter.
 - **Side seam seal, bottom lip, base platform and pegs** (Advanced): the leak-proofing features above, with sizes and fit clearances.
 - **Print halves upright** (Advanced): turn it off to export the halves lying on their split face instead (no supports). This doesn't work for the tongue half, which always stays upright.
@@ -70,7 +71,8 @@ The build is static with relative paths, so `dist/` can be hosted anywhere (GitH
 1. Print both halves (standing on their bottom lip, with supports under the top) and the base plate (PLA/PETG, 3+ perimeters).
 2. Glue the master into the footprint pocket on the base platform.
 3. Close the halves around the master so the tongue slides into the groove, with the alignment pins in their sockets, and clamp the side flanges together.
-4. Lower the shell onto the base so the walls wrap around the platform and the lip drops over the pegs. Clamp the lip to the plate all round (binder clips work well). A bead of hot glue round the outside of the lip adds extra safety.
-5. Mix and degas the silicone. Pour slowly in a thin stream into the funnel until silicone appears at the vents.
-6. Once cured, open the shell and remove the master (cut the silicone along one side if needed).
+4. Wipe a thin film of petroleum jelly (Vaseline) on the tongue, groove, flange faces, base platform and the underside of the lip. It seals the joints and works as a release. Keep it thin, and keep it off the master's visible surfaces, or blobs show up as texture in the mould.
+5. Lower the shell onto the base so the walls wrap around the platform and the lip drops over the pegs. Clamp the lip to the plate all round (binder clips work well). A bead of hot glue or sulfur-free clay round the outside of the lip adds extra safety. Ordinary sulfur-based plasticine stops platinum silicone curing.
+6. Mix and degas the silicone. Pour slowly in a thin stream into the funnel until silicone appears at the vents.
+7. Once cured, open the shell and remove the master (cut the silicone along one side if needed).
    Put the silicone glove back into the shell for support while you cast.

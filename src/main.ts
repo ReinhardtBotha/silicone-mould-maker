@@ -19,7 +19,8 @@ const basic: Def[] = [
   { key: 'smoothing', label: 'Shape smoothing', min: 0, max: 25, step: 1, unit: 'mm', tip: 'Bridges gaps and concave detail so the shell is simpler. 0 follows the model as closely as possible (least silicone).' },
   'split',
   { key: 'splitOffset', label: 'Split offset', min: -100, max: 100, step: 0.5, unit: 'mm', tip: 'Moves the split plane away from the model centre.' },
-  { key: 'resolution', label: 'Quality', min: 80, max: 260, step: 10, tip: 'Grid cells along the longest side. Higher = smoother but slower and more memory.' },
+  { key: 'resolution', label: 'Quality', min: 80, max: 500, step: 10, tip: 'Grid cells along the longest side. Higher = smoother but slower; memory grows with the cube of this (170 ≈ a few hundred MB, 400+ can need several GB).' },
+  { key: 'siliconeDensity', label: 'Silicone density', min: 0.9, max: 1.6, step: 0.01, unit: 'g/ml', tip: 'Density of your mixed silicone (on its datasheet as specific gravity). Most mould-making silicones are 1.07–1.20.' },
 ];
 const advanced: Def[] = [
   {
@@ -291,6 +292,14 @@ const genBtn = document.getElementById('generate') as HTMLButtonElement;
 function newWorker() {
   worker?.terminate();
   worker = new MouldWorker();
+  worker.onerror = (ev) => {
+    // Usually the worker ran out of memory (very high quality setting).
+    genBtn.disabled = false;
+    genBtn.textContent = 'Generate mould';
+    progressEl.classList.add('hidden');
+    alert('Mould generation stopped unexpectedly' + (ev.message ? ` (${ev.message})` : '') + '. This usually means the browser ran out of memory — try a lower quality setting.');
+    newWorker();
+  };
   worker.onmessage = (ev) => {
     const msg = ev.data;
     if (msg.type === 'demo') {
@@ -351,9 +360,8 @@ function showResult(res: MouldResult) {
     resultGroup.add(parts.gasket);
   }
   // Drop the floor grid to the underside of the base plate so it doesn't show through the plate.
-  let minZ = 0;
-  for (let i = 2; i < res.base.positions.length; i += 3) minZ = Math.min(minZ, res.base.positions[i]);
-  gridHelper.position.z = minZ - 0.05;
+  baseMinZ = 0;
+  for (let i = 2; i < res.base.positions.length; i += 3) baseMinZ = Math.min(baseMinZ, res.base.positions[i]);
   const markerGeo = new THREE.SphereGeometry(1.6, 16, 12);
   const pourMarker = new THREE.Mesh(markerGeo, new THREE.MeshBasicMaterial({ color: 0xffd34d }));
   pourMarker.position.set(res.pour.x, res.pour.y, res.pour.z);
@@ -367,7 +375,7 @@ function showResult(res: MouldResult) {
   const saving = s.boxSiliconeVolumeMl > 0 ? (1 - s.siliconeVolumeMl / s.boxSiliconeVolumeMl) * 100 : 0;
   document.getElementById('stats')!.innerHTML = `
     <div class="kpis">
-      <div><b>${s.siliconeVolumeMl.toFixed(0)} ml</b><span>silicone needed</span></div>
+      <div><b>${s.siliconeGrams.toFixed(0)} g</b><span>silicone needed (${s.siliconeVolumeMl.toFixed(0)} ml). Mix ≈${Math.ceil(s.siliconeGrams * 1.1)} g to allow ~10% for waste.</span></div>
       <div><b>${saving.toFixed(0)}%</b><span>less than a box mould (${s.boxSiliconeVolumeMl.toFixed(0)} ml)</span></div>
       <div><b>${s.modelVolumeMl.toFixed(0)} ml</b><span>resin per cast</span></div>
       <div><b>${s.shellVolumeCm3.toFixed(0)} cm³</b><span>plastic to print</span></div>
@@ -402,6 +410,7 @@ function jointText(res: MouldResult) {
   return `${n} bolt hole${n === 1 ? '' : 's'}`;
 }
 
+let baseMinZ = 0;
 const explode = document.getElementById('explode') as HTMLInputElement;
 function applyVisibility() {
   if (!result) return;
@@ -410,6 +419,7 @@ function applyVisibility() {
   parts.halfA?.position.copy(dir.clone().multiplyScalar(-e));
   parts.halfB?.position.copy(dir.clone().multiplyScalar(e));
   parts.base?.position.set(0, 0, -e * 0.5);
+  gridHelper.position.z = baseMinZ - e * 0.5 - 0.05;
   const chk = (id: string) => (document.getElementById(id) as HTMLInputElement).checked;
   if (modelMesh) modelMesh.visible = chk('showModel');
   if (parts.halfA) parts.halfA.visible = chk('showA');
