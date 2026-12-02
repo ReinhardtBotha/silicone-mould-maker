@@ -118,6 +118,8 @@ export interface MouldResult {
   gasket: Mesh | null;
   gasketThickness: number;
   seam: MouldParams['seam'];
+  /** Human-readable summary of the side seam seal that was built, or why it was skipped. */
+  seamNote: string;
   printUpright: boolean;
   /** Bottom of the shell halves (underside of the lip) — they stand on this plane. */
   zBottom: number;
@@ -392,6 +394,34 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
     return e;
   };
 
+  // ---- seam summary -------------------------------------------------------------------------------
+  let seamNote: string;
+  if (P.seam === 'flat') seamNote = 'Side seams: flat faces, no seal (Advanced → Side seam seal).';
+  else if (!sealFits)
+    seamNote = `Side seam ${P.seam === 'tongue' ? 'tongue & groove' : 'gasket channel'} NOT added: the flange is too narrow. ` +
+      `Set Flange width to at least ${(grooveW + 1.6).toFixed(1)} mm or reduce the tongue / gasket width.`;
+  else if (!useTongue && !useGasket)
+    seamNote = `Side seam ${P.seam === 'tongue' ? 'tongue & groove' : 'gasket channel'} NOT added: the flange is too thin. ` +
+      `Set Flange thickness to at least ${((P.seam === 'tongue' ? sd + sc : sd / 2) + 0.7).toFixed(1)} mm or reduce the tongue height.`;
+  else {
+    // Seal length along the seam = area of the seal strip on the split plane / its width.
+    let cells = 0;
+    for (let k = 0; k < nz; k++) {
+      const z = oz + k * h;
+      if (z < zb) continue;
+      for (let tI = 0; tI < nT; tI++) {
+        if (Math.abs(phiP[tI + nT * k] - gc) > sw / 2) continue;
+        const t = oT + tI * h;
+        if (grooveKeepOut(sAxis === 0 ? sp : t, sAxis === 0 ? t : sp, z) > 0) continue;
+        cells++;
+      }
+    }
+    const len = (cells * h * h) / sw;
+    seamNote = useTongue
+      ? `Side seams: ${sd.toFixed(1)} mm tall × ${sw.toFixed(1)} mm wide tongue on half A, matching groove in half B, along ${len.toFixed(0)} mm of seam.`
+      : `Side seams: gasket channel along ${len.toFixed(0)} mm of seam (gasket ${sw.toFixed(1)} × ${(sd + 0.4).toFixed(1)} mm).`;
+  }
+
   // ---- bolt / pin positions along the flange ------------------------------------------------------
   progress(P.joints === 'pins' ? 'Placing alignment pins' : 'Placing bolts', 0.45);
   const bolts: Point3[] = [];
@@ -661,6 +691,7 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
     gasket,
     gasketThickness: gT,
     seam: useTongue ? 'tongue' : useGasket ? 'gasket' : 'flat',
+    seamNote,
     printUpright: P.printUpright || useTongue,
     zBottom: zb,
     splitAxis: P.splitAxis, splitPos: sp, z0,
