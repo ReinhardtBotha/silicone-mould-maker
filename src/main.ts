@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { defaultParams, MouldParams, MouldResult } from './core/mould';
 import { parseSTL, writeSTL } from './core/stl';
 import type { Mesh } from './core/marching';
@@ -114,6 +115,11 @@ function updateJointRows() {
 renderParams(document.getElementById('params')!, basic);
 renderParams(document.getElementById('advParams')!, advanced);
 updateJointRows();
+document.getElementById('resetParams')!.onclick = () => {
+  // Settings are remembered between visits; this clears them (handy when a feature seems to have vanished).
+  try { localStorage.removeItem('mould-params'); } catch { /* ignore */ }
+  location.reload();
+};
 
 // ---------------------------------------------------------------- viewer
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -151,10 +157,13 @@ renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, came
 const mat = (color: number, opts: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.05, side: THREE.DoubleSide, ...opts });
 
-function toGeometry(positions: Float32Array, index?: Uint32Array) {
+function toGeometry(positions: Float32Array, index?: Uint32Array, crease = false) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   if (index) geo.setIndex(new THREE.BufferAttribute(index, 1));
+  // Mould parts: keep edges sharper than 40° crisp, so small features like the tongue, groove and
+  // sockets stay visible at high quality (smooth normals blur them into hairlines on fine meshes).
+  if (crease) return toCreasedNormals(geo, (40 * Math.PI) / 180);
   geo.computeVertexNormals();
   return geo;
 }
@@ -344,7 +353,7 @@ function showResult(res: MouldResult) {
   if (splitPlane) { scene.remove(splitPlane); splitPlane = null; }
   const colors = { halfA: 0x4f9dde, halfB: 0x58c48a, base: 0x9aa3b5 };
   for (const k of ['halfA', 'halfB', 'base'] as const) {
-    const m = new THREE.Mesh(toGeometry(res[k].positions, res[k].index), mat(colors[k], k === 'base' ? {} : { transparent: true, opacity: 0.92 }));
+    const m = new THREE.Mesh(toGeometry(res[k].positions, res[k].index, true), mat(colors[k], k === 'base' ? {} : { transparent: true, opacity: 0.92 }));
     parts[k] = m;
     resultGroup.add(m);
   }
@@ -380,6 +389,7 @@ function showResult(res: MouldResult) {
       <div><b>${s.modelVolumeMl.toFixed(0)} ml</b><span>resin per cast</span></div>
       <div><b>${s.shellVolumeCm3.toFixed(0)} cm³</b><span>plastic to print</span></div>
     </div>
+    <p class="${res.seamNote.includes('NOT') ? 'warn' : 'seamnote'}">${res.seamNote}</p>
     <small>${jointText(res)} · voxel ${s.voxelSize.toFixed(2)} mm · ${(s.millis / 1000).toFixed(1)} s</small>`;
   const vented = res.traps.filter((t) => t.vented).length;
   const blocked = res.traps.filter((t) => !t.vented);
@@ -486,4 +496,4 @@ document.querySelectorAll<HTMLButtonElement>('[data-dl]').forEach((b) => {
 });
 
 // Expose a tiny hook for automated testing.
-(window as unknown as { __mould: unknown }).__mould = { get result() { return result; } };
+(window as unknown as { __mould: unknown }).__mould = { get result() { return result; }, camera, controls };

@@ -87,3 +87,5 @@ summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
   #panel { width: 100%; height: auto; flex: 1; border-right: none; border-top: 1px solid var(--line); }
   #view { flex: none; height: 45vh; }
 }
+.seamnote { font-size: 12.5px; margin: 6px 0; }
+.kpis + .warn, .kpis + .seamnote { font-size: 12.5px; margin: 6px 0; }
