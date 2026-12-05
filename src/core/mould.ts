@@ -1,6 +1,7 @@
 import { edt3 } from './edt';
 import { Grid, voxelize } from './grid';
 import { Mesh, marchingCubes, signedVolume, taubinSmooth } from './marching';
+import { segDistance, textSegments, textWidth } from './font';
 
 export interface MouldParams {
   /** Silicone layer thickness between the master and the shell (mm). */
@@ -42,6 +43,10 @@ export interface MouldParams {
   /** Pegs on the base plate that fit holes in the bottom lip. */
   basePegs: boolean;
   pegDiameter: number;
+  /** The master is printed fused to the base plate (no glue pocket; a small hidden overlap joins them). */
+  baseWithMaster: boolean;
+  /** Engrave "SILICONE / <grams> g" into the underside of the base plate. */
+  baseLabel: boolean;
   /**
    * Seal along the split faces:
    *  tongue = rib on half A fitting a groove in half B (printed in one piece),
@@ -89,6 +94,8 @@ export const defaultParams: MouldParams = {
   lipThickness: 3,
   basePegs: true,
   pegDiameter: 4,
+  baseWithMaster: true,
+  baseLabel: true,
   seam: 'tongue',
   sealWidth: 2,
   sealDepth: 1.6,
@@ -121,6 +128,10 @@ export interface MouldResult {
   /** Human-readable summary of the side seam seal that was built, or why it was skipped. */
   seamNote: string;
   printUpright: boolean;
+  /** Base plate was built to be printed together with the master (see MouldParams.baseWithMaster). */
+  baseWithMaster: boolean;
+  /** Text engraved under the base plate ('' if none fitted). */
+  baseLabel: string;
   /** Bottom of the shell halves (underside of the lip) — they stand on this plane. */
   zBottom: number;
   splitAxis: 'x' | 'y';
@@ -624,14 +635,68 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
   const zPlate = zb - P.baseThickness;
   const pegH = Math.max(0.8, lipT - 0.3);
   // Shallow pocket matching the master's footprint so it can be located and glued down accurately.
-  const pocketDepth = bossH > 0 ? Math.min(1, bossH * 0.4) : 0;
+  // When the master is printed fused to the base there is no pocket; instead a thin foot, inset from the
+  // footprint edge, rises into the master so the two overlap and the slicer merges them into one solid.
+  const withMaster = P.baseWithMaster;
+  const pocketDepth = bossH > 0 && !withMaster ? Math.min(1, bossH * 0.4) : 0;
+  const footH = withMaster ? Math.max(0.5, 1.5 * h) : 0;
   const fp = new Uint8Array(nx * ny), nfp = new Uint8Array(nx * ny);
   for (let q = 0; q < nx * ny; q++) { fp[q] = inside[q + kb * sz]; nfp[q] = fp[q] ? 0 : 1; }
   const dOut = edt3(fp, nx, ny, 1), dIn = edt3(nfp, nx, ny, 1);
   const foot = new Float32Array(nx * ny);
   for (let q = 0; q < nx * ny; q++)
     foot[q] = fp[q] ? -Math.max(0, Math.sqrt(dIn[q]) - 0.5) * h : Math.max(0, Math.sqrt(dOut[q]) - 0.5) * h;
+  // For the fused master: the part of the footprint that stays inside the master all the way up the foot.
+  let footIn: Float32Array | null = null;
+  // Below the first sampled layer the master may still narrow, so the foot is chamfered at 45° there.
+  const zk0 = oz + kz0 * h;
+  if (footH > 0) {
+    const kTop = Math.min(nz - 1, Math.ceil((z0 + footH - oz) / h) + 1);
+    const core = new Uint8Array(nx * ny);
+    for (let q = 0; q < nx * ny; q++) {
+      let all = 1;
+      for (let k = kz0; k <= kTop && all; k++) all = inside[q + k * sz];
+      core[q] = all ? 0 : 1; // feature = outside the core
+    }
+    const dc = edt3(core, nx, ny, 1);
+    footIn = new Float32Array(nx * ny);
+    for (let q = 0; q < nx * ny; q++) footIn[q] = core[q] ? 1e3 : -(Math.sqrt(dc[q]) - 0.5) * h;
+  }
   const plateReach = w + Math.max(lipW, fw) + P.baseMargin;
+
+  // Engraved label on the underside, mirrored in x so it reads correctly when the plate is turned over
+  // (flipped about the y axis).
+  const vox = h * h * h;
+  const grams = ((cavCount * vox) / 1000) * P.siliconeDensity;
+  let labelText = '';
+  let labelSegs: number[][] = [];
+  let lab = { cx: 0, cy: 0, s: 1, r: 0, x0: 0, x1: 0, y0: 0, y1: 0 };
+  const engraveD = Math.min(Math.max(0.6, 1.2 * h), P.baseThickness * 0.5);
+  if (P.baseLabel) {
+    // Fit the text inside the plate's footprint, keeping a margin from its edge.
+    let bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity;
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++)
+        if (phi2[i + j * sy] <= plateReach - 4) {
+          const x = ox + i * h, y = oy + j * h;
+          if (x < bx0) bx0 = x; if (x > bx1) bx1 = x;
+          if (y < by0) by0 = y; if (y > by1) by1 = y;
+        }
+    const gTxt = grams >= 10 ? Math.round(grams).toString() : grams.toFixed(1);
+    const lines = ['SILICONE', `${gTxt} g`];
+    const wU = Math.max(...lines.map(textWidth));
+    const hU = 17.5; // line 1 baseline at 10, line 2 baseline at 0, descender to -1.5
+    const s = Math.min(1.6, (0.8 * (bx1 - bx0)) / wU, (0.7 * (by1 - by0)) / hU);
+    const r = Math.max(0.4, 0.45 * s, 0.9 * h);
+    // Skip it when the letters would be too small for the voxel grid to resolve.
+    if (Number.isFinite(s) && 3 * s > 2 * r + 1.2 * h) {
+      labelText = lines.join(' / ');
+      labelSegs = [...textSegments(lines[0], -textWidth(lines[0]) / 2, 10), ...textSegments(lines[1], -textWidth(lines[1]) / 2, 0)];
+      const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
+      // world x = cx - u*s (mirrored), world y = cy + (v - 7.25)*s (text centred vertically)
+      lab = { cx, cy, s, r, x0: cx - (wU / 2) * s - r, x1: cx + (wU / 2) * s + r, y0: cy - 8.75 * s - r, y1: cy + 8.75 * s + r };
+    }
+  }
   for (let k = 0; k < nz; k++) {
     const z = oz + k * h;
     for (let j = 0; j < ny; j++)
@@ -648,12 +713,17 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
           f = Math.min(f, Math.max(r - pr + Math.max(0, z - (zb + pegH - 0.5)), z - (zb + pegH), zb - h - z));
         }
         if (pocketDepth > 0) f = Math.max(f, -Math.max(foot[i + j * sy] - 0.2, z0 - pocketDepth - z));
+        if (footIn && z > z0 - 2 * h) f = Math.min(f, Math.max(footIn[i + j * sy] + 0.3 + Math.max(0, zk0 - z), z - (z0 + footH), z0 - h - z));
+        if (labelSegs.length && z < zPlate + engraveD + 2 * h && x > lab.x0 && x < lab.x1 && y > lab.y0 && y < lab.y1) {
+          const d = segDistance(labelSegs, (lab.cx - x) / lab.s, (y - lab.cy) / lab.s + 7.25) * lab.s;
+          f = Math.max(f, -Math.max(d - lab.r, z - (zPlate + engraveD)));
+        }
         field[id] = f;
       }
   }
   const base = marchingCubes(field, grid);
   taubinSmooth(base, 2, (_x, _y, z) =>
-    [z0, zb, zPlate, z0 - pocketDepth, zb + pegH].some((zz) => Math.abs(z - zz) < h * 0.02));
+    [z0, zb, zPlate, z0 - pocketDepth, zb + pegH, z0 + footH, zPlate + engraveD].some((zz) => Math.abs(z - zz) < h * 0.02));
 
   // ---- gasket strip -------------------------------------------------------------------------------
   let gasket: Mesh | null = null;
@@ -678,7 +748,6 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
   }
 
   // ---- stats ------------------------------------------------------------------------------------
-  const vox = h * h * h;
   const modelVol = modelCount * vox;
   const bw = maxX - minX + 2 * g, bd = maxY - minY + 2 * g, bh = maxZ - minZ + g;
   progress('Done', 1);
@@ -693,6 +762,8 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
     seam: useTongue ? 'tongue' : useGasket ? 'gasket' : 'flat',
     seamNote,
     printUpright: P.printUpright || useTongue,
+    baseWithMaster: withMaster,
+    baseLabel: labelText,
     zBottom: zb,
     splitAxis: P.splitAxis, splitPos: sp, z0,
     stats: {
@@ -700,7 +771,7 @@ export function generateMould(tris: Float32Array, P: MouldParams, progress: Prog
       gridCells: N,
       modelVolumeMl: modelVol / 1000,
       siliconeVolumeMl: (cavCount * vox) / 1000,
-      siliconeGrams: ((cavCount * vox) / 1000) * P.siliconeDensity,
+      siliconeGrams: grams,
       boxSiliconeVolumeMl: Math.max(0, bw * bd * bh - modelVol) / 1000,
       shellVolumeCm3: (signedVolume(halfA) + signedVolume(halfB) + signedVolume(base)) / 1000,
       millis: performance.now() - t0,
