@@ -15,13 +15,14 @@ Everything runs locally in your browser. Nothing is uploaded.
 | **Pour funnel** | Placed automatically at the highest point of the silicone cavity. A short pour neck, as wide as the pour hole, is blended into the shell under the funnel, so narrow or pointy tops (like a cone tip) widen smoothly into the funnel instead of being cut away by the hole. |
 | **Air vents** | The app works out where air would be trapped as silicone fills the mould (local high points of the cavity) and drills a vent above each one. Pockets that sit under an overhang of the model can't be vented; they're shown in red with advice. |
 | **Side seam seal** | By default a **tongue and groove**: a rib with a chamfered tip stands out of half A's split face, just outside the shell wall, and slides into a matching groove in half B. It runs all the way round the cavity, so it both seals and lines up the halves. Alternatives: a **gasket channel** in both faces with an exported TPU gasket strip (or 2 mm O-ring cord), or flat faces. |
-| **Base plate** | A flat plate with a **raised platform** the master sits on. The shell walls continue below the master and wrap around the platform with a 0.2 mm gap, and each half's bottom lip sits flat on the plate. **Pegs** on the plate fit holes in the lip, and you clamp the lip to the plate. Silicone would have to get down past the platform and then out under the clamped lip. The platform has a pocket matching the master's footprint so you can glue the master in place. |
+| **Base plate** | A flat plate with a **raised platform** the master sits on. The shell walls continue below the master and wrap around the platform with a 0.2 mm gap, and each half's bottom lip sits flat on the plate. **Pegs** on the plate fit holes in the lip, and you clamp the lip to the plate. Silicone would have to get down past the platform and then out under the clamped lip. By default the **master is fused to the base** in one STL ("Base + master"), so it prints exactly where the halves expect it. A thin foot, hidden inside the master's footprint, overlaps the two so the slicer merges them into one solid. Turn this off to get a separate base with a pocket matching the master's footprint, for gluing in a master you already have. The underside of the plate is **engraved with the silicone needed** ("SILICONE / 55 g"), mirrored so it reads when the plate is turned over. |
 
 The lowest face of the model sits on the base plate and becomes the opening of the finished silicone
 mould (where resin is poured in later), so orient the model with its flat bottom down.
 
 ## Settings
 
+- **Rotate**: type X / Y / Z angles in 0.5° steps (applied about the X, then Y, then Z axis), or use the +90 buttons.
 - **Silicone thickness**: the gap between the master and the shell (default 5 mm).
 - **Shell wall**: the printed wall thickness.
 - **Shape smoothing**: bridges narrow gaps and concave detail (for example between arms and body) so
@@ -31,6 +32,7 @@ mould (where resin is poured in later), so orient the model with its flat bottom
 - **Silicone density** (Advanced): used to show the silicone needed in grams (default 1.10 g/ml; check your silicone's datasheet).
 - **Halves joined by** (Advanced): alignment pins + clamps (default), bolts, or nothing. Pin diameter, socket depth and clearance are adjustable; the pins can be printed from the exported pins STL or replaced with metal dowels / filament offcuts of the same diameter.
 - **Side seam seal, bottom lip, base platform and pegs** (Advanced): the leak-proofing features above, with sizes and fit clearances.
+- **Print master with base / Engrave grams under base** (Advanced): fuse the master to the base plate, and engrave the silicone amount on the plate's underside. Both are on by default.
 - **Print halves upright** (Advanced): turn it off to export the halves lying on their split face instead (no supports). This doesn't work for the tongue half, which always stays upright.
 - **Advanced**: flange size, joint spacing, pour hole and funnel, vents, and base plate.
 
@@ -68,8 +70,8 @@ The build is static with relative paths, so `dist/` can be hosted anywhere (GitH
 
 ## Casting workflow
 
-1. Print both halves (standing on their bottom lip, with supports under the top) and the base plate (PLA/PETG, 3+ perimeters).
-2. Glue the master into the footprint pocket on the base platform.
+1. Print both halves (standing on their bottom lip, with supports under the top) and the base + master (PLA/PETG, 3+ perimeters). Smooth the master well, since every layer line shows in the silicone.
+2. If you print the base on its own instead, glue your master into the footprint pocket on the base platform.
 3. Close the halves around the master so the tongue slides into the groove, with the alignment pins in their sockets, and clamp the side flanges together.
 4. Wipe a thin film of petroleum jelly (Vaseline) on the tongue, groove, flange faces, base platform and the underside of the lip. It seals the joints and works as a release. Keep it thin, and keep it off the master's visible surfaces, or blobs show up as texture in the mould.
 5. Lower the shell onto the base so the walls wrap around the platform and the lip drops over the pegs. Clamp the lip to the plate all round (binder clips work well). A bead of hot glue or sulfur-free clay round the outside of the lip adds extra safety. Ordinary sulfur-based plasticine stops platinum silicone curing.

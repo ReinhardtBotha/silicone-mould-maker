@@ -53,6 +53,8 @@ const advanced: Def[] = [
   { key: 'lipThickness', label: 'Bottom lip thickness', min: 1, max: 8, step: 0.5, unit: 'mm', tip: 'Thickness of the bottom lip.' },
   { key: 'basePegs', label: 'Base pegs', tip: 'Pegs on the base plate that drop into holes in the bottom lip to line the shell up with the base.' },
   { key: 'pegDiameter', label: 'Peg Ø', min: 2, max: 8, step: 0.1, unit: 'mm', tip: 'Diameter of the base pegs (holes in the lip are 0.4 mm bigger).' },
+  { key: 'baseWithMaster', label: 'Print master with base', tip: 'Fuse the master to the base plate in one STL so it sits exactly in place for the halves. Off = separate base with a footprint pocket to glue the master into.' },
+  { key: 'baseLabel', label: 'Engrave grams under base', tip: 'Engrave "SILICONE" and the silicone needed (in grams) into the underside of the base plate, mirrored so it reads when the plate is turned over.' },
   { key: 'baseBossHeight', label: 'Base platform height', min: 0, max: 10, step: 0.5, unit: 'mm', tip: 'Raised platform the master sits on. The shell walls wrap around it, which seals the bottom of the mould.' },
   { key: 'bossClearance', label: 'Platform clearance', min: 0, max: 0.8, step: 0.05, unit: 'mm', tip: 'Gap between the platform and the shell wall. Smaller = tighter seal.' },
   { key: 'baseThickness', label: 'Base thickness', min: 1.5, max: 10, step: 0.5, unit: 'mm', tip: 'Thickness of the base plate under the lip.' },
@@ -259,7 +261,7 @@ async function loadFile(file: File) {
   modelName = file.name.replace(/\.stl$/i, '');
   rawTris = parseSTL(await file.arrayBuffer());
   if (rawTris.length === 0) { alert('Could not read any triangles from this file.'); return; }
-  rotation.identity();
+  resetRotation();
   rebuildModel();
 }
 
@@ -276,17 +278,28 @@ for (const el of [drop, view]) {
     if (f) loadFile(f);
   });
 }
+// Rotation: angles about the world X, then Y, then Z axes (degrees, 0.5° steps); the 90° buttons add to them.
+const rotInputs = (['x', 'y', 'z'] as const).map((a) => document.getElementById(`rot${a.toUpperCase()}`) as HTMLInputElement);
+function applyRotation() {
+  const [ax, ay, az] = rotInputs.map((el) => ((parseFloat(el.value) || 0) * Math.PI) / 180);
+  rotation.makeRotationFromEuler(new THREE.Euler(ax, ay, az, 'ZYX'));
+  rebuildModel();
+}
+function resetRotation() {
+  for (const el of rotInputs) el.value = '0';
+  rotation.identity();
+}
+for (const el of rotInputs) el.oninput = applyRotation;
 document.querySelectorAll<HTMLButtonElement>('[data-rot]').forEach((b) => {
   b.onclick = () => {
-    const axis = b.dataset.rot!;
-    const r = new THREE.Matrix4();
-    if (axis === 'x') r.makeRotationX(Math.PI / 2);
-    else if (axis === 'y') r.makeRotationY(Math.PI / 2);
-    else r.makeRotationZ(Math.PI / 2);
-    rotation.premultiply(r);
-    rebuildModel();
+    const el = rotInputs['xyz'.indexOf(b.dataset.rot!)];
+    let v = ((parseFloat(el.value) || 0) + 90) % 360;
+    if (v > 180) v -= 360;
+    el.value = String(v);
+    applyRotation();
   };
 });
+document.getElementById('rotReset')!.onclick = () => { resetRotation(); rebuildModel(); };
 (document.getElementById('scale') as HTMLInputElement).onchange = rebuildModel;
 document.getElementById('inch')!.onclick = () => {
   (document.getElementById('scale') as HTMLInputElement).value = '25.4';
@@ -314,7 +327,7 @@ function newWorker() {
     if (msg.type === 'demo') {
       rawTris = msg.tris;
       modelName = 'Demo teddy';
-      rotation.identity();
+      resetRotation();
       rebuildModel();
     } else if (msg.type === 'progress') {
       progressEl.classList.remove('hidden');
@@ -409,6 +422,12 @@ function showResult(res: MouldResult) {
     : res.seam === 'tongue'
       ? 'Half B is exported lying on its split face; half A (with the tongue) stands on its bottom lip.'
       : 'Halves are exported lying on their flat split face, ready to print.';
+  document.querySelector<HTMLElement>('[data-dl="base"]')!.textContent = res.baseWithMaster ? 'Base + master .stl' : 'Base plate .stl';
+  document.getElementById('baseHint')!.textContent =
+    (res.baseWithMaster
+      ? 'The base and master come as one STL, so the master sits exactly where the halves expect it. They overlap by a hidden fraction of a millimetre, which the slicer merges. '
+      : 'Glue the master into the footprint pocket on the base platform. ') +
+    (res.baseLabel ? `The underside of the base is engraved “${res.baseLabel}”.` : '');
   document.getElementById('results')!.classList.remove('hidden');
   applyVisibility();
 }
@@ -491,6 +510,19 @@ document.querySelectorAll<HTMLButtonElement>('[data-dl]').forEach((b) => {
       return;
     }
     const k = which as 'halfA' | 'halfB' | 'base';
+    if (k === 'base' && result.baseWithMaster && tris) {
+      // One STL holding the base and the master in place; they overlap slightly, so slicers merge them.
+      const nb = result.base.positions.length;
+      const pos = new Float32Array(nb + tris.length);
+      pos.set(result.base.positions);
+      pos.set(tris, nb);
+      const idx = new Uint32Array(result.base.index.length + tris.length / 3);
+      idx.set(result.base.index);
+      for (let i = 0; i < tris.length / 3; i++) idx[result.base.index.length + i] = nb / 3 + i;
+      const o = orientForPrint({ positions: pos, index: idx }, 'base', result);
+      download(writeSTL(o.positions, o.index), `${safe}_mould_base_with_master.stl`);
+      return;
+    }
     download(writeSTL(...(Object.values(orientForPrint(result[k], k, result)) as [Float32Array, Uint32Array])), `${safe}_mould_${k}.stl`);
   };
 });

@@ -25,11 +25,12 @@
           <label>Scale <input type="number" id="scale" value="1" step="0.1" min="0.01" /></label>
           <button id="inch" title="Model was exported in inches">in → mm</button>
         </div>
-        <div class="row rot">
-          <span>Rotate</span>
-          <button data-rot="x">X 90°</button>
-          <button data-rot="y">Y 90°</button>
-          <button data-rot="z">Z 90°</button>
+        <div class="rot">
+          <span>Rotate (°)</span>
+          <label>X <input type="number" id="rotX" value="0" step="0.5" min="-360" max="360" /> <button data-rot="x" title="Add 90°">+90</button></label>
+          <label>Y <input type="number" id="rotY" value="0" step="0.5" min="-360" max="360" /> <button data-rot="y" title="Add 90°">+90</button></label>
+          <label>Z <input type="number" id="rotZ" value="0" step="0.5" min="-360" max="360" /> <button data-rot="z" title="Add 90°">+90</button></label>
+          <button id="rotReset" class="link">Reset rotation</button>
         </div>
         <p class="hint">The model's lowest face sits on the base plate and becomes the opening of the silicone mould. Put the flat bottom down.</p>
       </section>
@@ -67,13 +68,14 @@
           <button data-dl="gasket" class="hidden">Seam gasket .stl</button>
         </div>
         <p class="hint" id="printHint">Halves are exported standing on their bottom lip, ready to print.</p>
+        <p class="hint" id="baseHint"></p>
       </section>
 
       <details class="howto">
         <summary>How to cast</summary>
         <ol>
-          <li>Print both shell halves and the base plate (PLA/PETG, 3+ walls). Upright halves need supports under the top of the shell. Print the master too if you don't have it.</li>
-          <li>Glue the master into the matching footprint pocket on the base platform (hot glue or CA).</li>
+          <li>Print both shell halves and the base plate (PLA/PETG, 3+ walls). Upright halves need supports under the top of the shell. By default the base and master print as one piece, so the master is already exactly in place. Smooth the master's surface well, as every layer line shows in the silicone.</li>
+          <li>If you turned off "Print master with base", glue your master into the matching footprint pocket on the base platform (hot glue or CA).</li>
           <li>Seal and release: wipe a thin film of petroleum jelly (Vaseline) on the tongue, groove, side flange faces, the base platform and the underside of the lip — it seals the joints and stops silicone sticking to them. A very thin coat inside the shell also helps release. Keep it off the master, or brush it out thinly, as any blobs show up as texture in the mould.</li>
           <li>Close the halves around the master so the tongue slides into the groove (with the gasket in its channel if you chose the gasket seal), with the alignment pins in their sockets. Clamp the side flanges together.</li>
           <li>Lower the closed shell onto the base: the walls wrap around the platform and the bottom lip drops over the pegs. Clamp the lip to the base plate all round (binder clips work well). For extra safety run a bead of hot glue or sulfur-free clay around the outside of the lip. Ordinary sulfur-based plasticine stops platinum (addition-cure) silicone curing.</li>
